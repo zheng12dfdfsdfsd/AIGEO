@@ -5,8 +5,10 @@
 1. **调用上游**：4xx/5xx 响应体可能回显请求头（ Authorization / Cookie ）或
    签名参数，进入 ``PlatformError`` 前先脱敏；
 2. **异常包装**：``PlatformError`` / ``CrawlError`` / ``ApiError`` 的 message；
-3. **日志**：``httpx`` 会以 INFO 打印完整 URL，豆包 ``a_bogus``、千问 ``sign``
-   等签名在查询串里，必须在 Handler 层过滤；
+3. **日志**：``httpx`` 会以 INFO 打印完整 URL，``uvicorn.access`` 会把整条请求行
+   （含所有 GET 查询参数）写盘，豆包 ``a_bogus``、千问 ``sign`` 等签名在查询串里，
+   必须在 Handler 层过滤；查询参数可能被多层百分号编码（``%3D`` / ``%253B``），
+   因此按「任意层编码的分隔符」拆分并逐段脱敏；
 4. **序列化出口**：API 错误信封、测量/审计结果、数据库 error_message。
 
 脱敏只把敏感值替换成 ``[REDACTED]``，不改变字段结构与长度上限，避免调用方
@@ -134,9 +136,6 @@ _BEARER_RE = re.compile(
 # 参数值终止符：空白、& / ;、中英文标点与引号。只替换值本身，保留后续文案。
 _VALUE_STOP = r"\s&;，。；、（）()\"'“”‘’"
 _VALUE_STOP_RE = re.compile(rf"[{_VALUE_STOP}]")
-_ENCODED_REDACTED = quote(REDACTED, safe="")
-_ENCODED_SEPARATOR_RE = re.compile(r"(?i)(%3b)")
-_PARAM_SEPARATOR_RE = re.compile(r"([&;])")
 # 文本中的查询串：? / # / ; 或 %3B 开头，body 只取到空白、引号或 < >。
 _TEXT_QUERY_RE = re.compile(r"(?i)(?P<lead>[?#;]|%3b)(?P<body>[^\s#\"'<>]*)")
 _KV_RE = re.compile(
@@ -144,44 +143,105 @@ _KV_RE = re.compile(
     + rf"(?P<value>[^{_VALUE_STOP},}}\[\]]+)"
 )
 
+# 分隔符在任意层百分号编码下的写法：%3B / %253B / %25253B ……
+# 一个字符编码 d 次的形式是「%」+「25」*(d-1) + 十六进制码位，
+# 所以 `%(?:25)*(?:26|3b|3d|3f|23)` 一次就能匹配任意层。访问日志里的
+# `%3D`、`%253B`、`%3F`、`%26`、`%23` 都属于这一类。
+_DELIM_TOKEN_RE = re.compile(r"%(?:25)*(?:26|3b|3d|3f|23)|[&;?#=]", re.IGNORECASE)
+_ENCODED_DELIM_RE = re.compile(r"%(?:25)*(?:26|3b|3d|3f|23)", re.IGNORECASE)
+_SPLIT_CHARS = frozenset("&;?#")
+# 最多下钻四层百分号编码，覆盖 `%253B`、`%25253B` 等嵌套形式，同时防止恶意深嵌套。
+_MAX_DECODE_LAYERS = 4
 
-def _redact_param_value(value: str, *, encode_value: bool) -> str:
+
+def _delim_char(token: str) -> str:
+    if token.startswith("%"):
+        return chr(int(token[-2:], 16))
+    return token
+
+
+def _delim_level(token: str) -> int:
+    """分隔符自身的编码层数：`=` 为 0、`%3D` 为 1、`%253D` 为 2。"""
+    if token.startswith("%"):
+        return token[1:-2].count("25") + 1
+    return 0
+
+
+def _decode_layers(value: str) -> str:
+    """逐层百分号解码，用于识别被编码的键名（%74oken / %2574oken）。"""
+    current = value
+    for _ in range(_MAX_DECODE_LAYERS):
+        decoded = unquote(current)
+        if decoded == current:
+            break
+        current = decoded
+    return current
+
+
+def _encode_redacted(level: int) -> str:
+    """按分隔符的编码层级输出同层级的 [REDACTED]，避免二次编码错位。"""
+    encoded = REDACTED
+    for _ in range(max(1, level)):
+        encoded = quote(encoded, safe="")
+    return encoded
+
+
+def _redact_param_value(value: str, replacement: str) -> str:
     """只替换值本身，遇到终止符立即停止，避免吞掉后续中文文案。"""
     stop = _VALUE_STOP_RE.search(value)
-    tail = ""
     if stop:
-        value, tail = value[: stop.start()], value[stop.start() :]
-    replacement = _ENCODED_REDACTED if encode_value else REDACTED
-    return f"{replacement}{tail}"
+        return f"{replacement}{value[stop.start() :]}"
+    return replacement
 
 
-def _redact_param_part(part: str, *, encode_value: bool) -> str:
-    if "=" not in part:
-        return part
-    key, value = part.split("=", 1)
-    if is_sensitive_key(key):
-        return f"{key}={_redact_param_value(value, encode_value=encode_value)}"
-    if _ENCODED_SEPARATOR_RE.search(value):
-        # a=1%3Btoken=SECRET：编码分号后的参数同样要脱敏；
-        # 但敏感键的值在上面已整体替换，不会被再次拆分。
-        chunks = _ENCODED_SEPARATOR_RE.split(value)
-        rebuilt: list[str] = []
-        for index, chunk in enumerate(chunks):
-            if _ENCODED_SEPARATOR_RE.fullmatch(chunk) or index == 0:
-                rebuilt.append(chunk)
-            else:
-                rebuilt.append(_redact_param_part(chunk, encode_value=True))
-        return f"{key}=" + "".join(rebuilt)
-    return part
-
-
-def _redact_params(text: str, *, encode_value: bool) -> str:
-    """按 & / ; 拆分参数逐个脱敏，保留原始分隔符与非敏感参数。"""
-    pieces = _PARAM_SEPARATOR_RE.split(text)
-    return "".join(
-        piece if piece in ("&", ";") else _redact_param_part(piece, encode_value=encode_value)
-        for piece in pieces
+def _redact_query_segment(segment: str, *, encode_value: bool, depth: int) -> str:
+    """处理单个 key=value 片段；非敏感键的值若是编码后的嵌套 URL 则继续下钻。"""
+    if not segment:
+        return segment
+    separator = next(
+        (
+            match
+            for match in _DELIM_TOKEN_RE.finditer(segment)
+            if _delim_char(match.group(0)) == "="
+        ),
+        None,
     )
+    if separator is None:
+        return segment
+    key = segment[: separator.start()]
+    value = segment[separator.end() :]
+    token = separator.group(0)
+    if is_sensitive_key(_decode_layers(key)):
+        level = _delim_level(token)
+        replacement = _encode_redacted(level) if encode_value or level > 0 else REDACTED
+        return f"{key}{token}{_redact_param_value(value, replacement)}"
+    if _ENCODED_DELIM_RE.search(value):
+        # site_url=http%3A%2F%2F…%3Fa%3D1%253Btoken%3DXXX：值本身是编码后的 URL，
+        # 下钻一层继续按同一套规则脱敏。
+        nested = _redact_query_string(value, encode_value=encode_value, depth=depth + 1)
+        return f"{key}{token}{nested}"
+    return segment
+
+
+def _redact_query_string(text: str, *, encode_value: bool, depth: int = 0) -> str:
+    """按任意层编码的 & ; ? # 拆分参数逐个脱敏，保留分隔符与非敏感参数原样。"""
+    if depth > _MAX_DECODE_LAYERS:
+        return text
+    pieces: list[str] = []
+    cursor = 0
+    for match in _DELIM_TOKEN_RE.finditer(text):
+        token = match.group(0)
+        if _delim_char(token) not in _SPLIT_CHARS:
+            continue
+        pieces.append(
+            _redact_query_segment(
+                text[cursor : match.start()], encode_value=encode_value, depth=depth
+            )
+        )
+        pieces.append(token)
+        cursor = match.end()
+    pieces.append(_redact_query_segment(text[cursor:], encode_value=encode_value, depth=depth))
+    return "".join(pieces)
 
 
 def _redact_json_pair(match: re.Match[str]) -> str:
@@ -195,7 +255,7 @@ def _redact_header(match: re.Match[str]) -> str:
 
 
 def _redact_text_query(match: re.Match[str]) -> str:
-    return f"{match.group('lead')}{_redact_params(match.group('body'), encode_value=False)}"
+    return f"{match.group('lead')}{_redact_query_string(match.group('body'), encode_value=False)}"
 
 
 def _redact_kv(match: re.Match[str]) -> str:
@@ -237,8 +297,8 @@ def redact_url(url: str | None) -> str:
     netloc = parts.netloc
     if "@" in netloc:
         netloc = netloc.rsplit("@", 1)[1]
-    query = _redact_params(parts.query, encode_value=True)
-    fragment = _redact_params(parts.fragment, encode_value=True)
+    query = _redact_query_string(parts.query, encode_value=True)
+    fragment = _redact_query_string(parts.fragment, encode_value=True)
     if netloc == parts.netloc and query == parts.query and fragment == parts.fragment:
         # 无敏感参数时原样返回，避免 urlencode 改写非敏感参数的编码形式。
         return str(url)
@@ -310,7 +370,11 @@ def _attach(logger: logging.Logger) -> None:
 
 
 def install_redaction_filter() -> None:
-    """给根 Handler 与常见框架 logger 安装过滤器（可重复调用）。"""
+    """给根 Handler 与常见框架 logger 安装过滤器（可重复调用）。
+
+    ``uvicorn.access`` 默认 ``propagate=False``，请求行只经它自己的 Handler 输出，
+    因此必须同时挂到该 logger 及其 Handler；``app`` 的子 logger 则依赖根 Handler。
+    """
     _attach(logging.getLogger())
     for name in (
         "app",
