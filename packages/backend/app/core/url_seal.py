@@ -17,11 +17,10 @@ from __future__ import annotations
 import base64
 import binascii
 from functools import lru_cache
-from urllib.parse import parse_qsl, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from app.core.redaction import REDACTED, is_sensitive_key
+from app.core.redaction import REDACTED, redact_url
 
 
 class UrlSealKeyError(ValueError):
@@ -71,9 +70,12 @@ def open_sealed_url(token: str, key: str) -> str:
 
 
 def requires_seal(url: str) -> bool:
-    """URL 是否带凭据型查询参数（这类地址必须加密才能落库执行）。"""
-    query = urlsplit(url).query
-    return any(is_sensitive_key(key) for key, _ in parse_qsl(query, keep_blank_values=True))
+    """URL 是否带凭据型参数（这类地址必须加密才能落库执行）。
+
+    复用 ``redact_url`` 判定，覆盖 fragment、分号分隔与编码变体；
+    已经只剩脱敏值的地址同样视为不可直接执行。
+    """
+    return is_redacted_url(url) or redact_url(url) != url
 
 
 def is_redacted_url(url: str | None) -> bool:

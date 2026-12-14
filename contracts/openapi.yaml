@@ -3237,6 +3237,7 @@ components:
         - label
         - interval_seconds
         - enabled
+        - needs_rebuild
         - next_run_at
         - last_run_at
         - last_status
@@ -3269,6 +3270,8 @@ components:
         interval_seconds:
           type: integer
         enabled:
+          type: boolean
+        needs_rebuild:
           type: boolean
         next_run_at:
           type: string

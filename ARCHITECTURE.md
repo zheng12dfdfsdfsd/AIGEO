@@ -365,13 +365,13 @@ AIGEO/
 **收录与调度表**（迁移 `20261215_0004` / `0005`）：
 
 - `indexing_checks`：每次收录复检的文件/页面快照、状态与来源（manual/scheduled）；
-- `scheduled_tasks`：`kind`（indexing_recheck / measurement_monitor）、`target` JSON、周期、下次执行与租约；
+- `scheduled_tasks`：`kind`（indexing_recheck / measurement_monitor）、`target` JSON（脱敏展示值）、`target_sealed`（可执行地址 Fernet 密文，不对外暴露）、`needs_rebuild`（历史明文任务无法还原时禁用并标记重建）、周期、下次执行与租约；
 - `scheduled_task_runs`：每次执行的状态、快照/复检 ID、明细与错误；
 - `alerts`：变化告警（类型、级别、实体、结构化变化与已读时间）；
 - `health_probes`：健康检查写探针。
 
 建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
-`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal`；
+`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal → 0007_redact_history`；
 `init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
@@ -483,8 +483,8 @@ queued ──claim──▶ running ──成功──▶ succeeded
 - CORS 白名单来自 `CORS_ORIGINS`；Docker 部署由 nginx 同源代理。
 - 不持久化正文，只存特征、命中词与结构化诊断结果。
 - 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
-- 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`；覆盖 `sig` / `sign` / `x-signature` / `api_sig` 等变体，并排除 `design` / `assign` 等正常词。
-- URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数。原始 URL 用 `GEO_URL_SEAL_KEY`（Fernet/AES-GCM）加密后单独存 `audits.fetch_url_sealed`，Worker 解密后抓取，密文列不进契约响应；解密失败按不可执行失败处理（`URL_SEAL_DECRYPT_FAILED`），不回退到脱敏地址；未配置密钥时拒绝带签名参数的 URL（`URL_SEAL_KEY_REQUIRED`）。历史数据在序列化出口脱敏。
+- 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`；覆盖 `sig` / `sign` / `x-signature` / `api_sig` 等变体与大小写、百分号编码形式，并覆盖 fragment（`#token=`）、分号分隔参数与 `%3B` 编码分隔符；替换只吃值本身，遇到中文标点、引号、空格、`&` 即停止，不吞后续文案。排除 `design` / `assign` 等正常词，无敏感参数时 URL 原样返回。
+- URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数。原始 URL 用 `GEO_URL_SEAL_KEY`（Fernet/AES-GCM）加密后单独存 `audits.fetch_url_sealed`；定时任务的 `site_url` / `key_pages` 同样加密存 `scheduled_tasks.target_sealed`，展示仍用 `target` 脱敏值。Worker 解密后抓取，密文列不进契约响应；解密失败按不可执行失败处理（`URL_SEAL_DECRYPT_FAILED`），不回退到脱敏地址；未配置密钥时拒绝带签名参数的诊断与定时任务（`URL_SEAL_KEY_REQUIRED`）。历史数据由迁移 `0007_redact_history` 一次性清洗，无法还原可执行地址的定时任务置 `needs_rebuild=true` 并禁用，避免继续执行必然 403 的任务。
 - 平台测量单次调用有总时限（含重试与退避，`GEO_MEASUREMENT_CALL_DEADLINE_SECONDS`），超时返回 `PLATFORM_TIMEOUT` 且不继续重试。
 - 测量幂等：同一问题集最多一个 `queued/running` 快照，由部分唯一索引 `uq_measurement_snapshots_active` 兜底，重复提交复用快照并返回 `Idempotent-Replay: true`。
 - SSE 中断标记：`measurement_runs.truncated` 与 `measurement_answers.truncated` 落库，快照/单元格状态为 `partial`，前端显示“中断/不完整”。

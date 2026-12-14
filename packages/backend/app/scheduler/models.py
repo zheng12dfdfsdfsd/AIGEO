@@ -27,6 +27,10 @@ class ScheduledTask(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     target: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # 可执行地址密文（Fernet）：target 只存脱敏值，执行时从密文还原。
+    target_sealed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 历史任务地址只剩脱敏值、无法还原可执行地址时置真，禁止继续执行。
+    needs_rebuild: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

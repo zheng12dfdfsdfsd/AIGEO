@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from app.alerts.policy import thresholds_from_settings
 from app.config import get_settings
+from app.core.url_seal import UrlSealError, is_redacted_url, open_sealed_url
 from app.db.session import session_scope
 from app.indexing import checks as check_service
 from app.indexing.models import IndexingCheck
@@ -27,6 +31,42 @@ _CHECK_STATUS_TO_TASK = {
 }
 
 
+def _executable_target(spec: TaskSpec) -> tuple[dict[str, Any] | None, TaskOutcome | None]:
+    """还原可执行 target：有密文用密文，否则仅在地址未被脱敏时可用。"""
+    if spec.target_sealed:
+        seal_key = (get_settings().geo_url_seal_key or "").strip()
+        if not seal_key:
+            return None, TaskOutcome(
+                status=STATUS_FAILED,
+                error_code="URL_SEAL_KEY_MISSING",
+                error_message="未配置 GEO_URL_SEAL_KEY，无法解密定时任务可执行地址",
+            )
+        try:
+            payload = json.loads(open_sealed_url(spec.target_sealed, seal_key))
+        except (UrlSealError, ValueError, TypeError):
+            return None, TaskOutcome(
+                status=STATUS_FAILED,
+                error_code="URL_SEAL_DECRYPT_FAILED",
+                error_message="定时任务可执行地址解密失败（密钥不匹配或密文被篡改）",
+            )
+        if not isinstance(payload, dict):
+            return None, TaskOutcome(
+                status=STATUS_FAILED,
+                error_code="URL_SEAL_DECRYPT_FAILED",
+                error_message="定时任务可执行地址密文格式不正确",
+            )
+        return payload, None
+    target = dict(spec.target or {})
+    urls = [target.get("site_url"), *(target.get("key_pages") or [])]
+    if any(isinstance(item, str) and is_redacted_url(item) for item in urls):
+        return None, TaskOutcome(
+            status=STATUS_FAILED,
+            error_code="SCHEDULE_TARGET_UNEXECUTABLE",
+            error_message="定时任务地址已被脱敏且无密封副本，请重建任务",
+        )
+    return target, None
+
+
 def _file_summary(record: IndexingCheck) -> list[dict]:
     return [
         {
@@ -42,15 +82,18 @@ def _file_summary(record: IndexingCheck) -> list[dict]:
 
 class IndexingRecheckHandler:
     async def execute(self, spec: TaskSpec) -> TaskOutcome:
-        site_url = str(spec.target.get("site_url") or "").strip()
+        target, failure = _executable_target(spec)
+        if failure is not None:
+            return failure
+        site_url = str(target.get("site_url") or "").strip()
         if not site_url:
             return TaskOutcome(
                 status=STATUS_FAILED,
                 error_code="VALIDATION_ERROR",
                 error_message="收录复检任务缺少 site_url",
             )
-        key_pages = [str(item) for item in spec.target.get("key_pages") or []]
-        files = list(spec.target.get("files") or []) or None
+        key_pages = [str(item) for item in target.get("key_pages") or []]
+        files = list(target.get("files") or []) or None
         settings = get_settings()
         outcome = await check_service.run_checks(
             settings, site_url, key_pages=key_pages, files=files

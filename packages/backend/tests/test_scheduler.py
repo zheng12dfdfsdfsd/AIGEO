@@ -10,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from app.api.routes import schedules as schedules_route
+from app.config import Settings
 from app.core.audit_service import as_utc
 from app.db.session import session_scope
 from app.measurement import store as measurement_store
@@ -18,6 +20,7 @@ from app.scheduler.models import ScheduledTask
 from app.scheduler.outcome import STATUS_FAILED, STATUS_SUCCEEDED, TaskOutcome
 from app.scheduler.service import TaskScheduler
 from app.scheduler.store import claim_due_tasks
+from tests.conftest import SIGNED_PATH_TOKEN
 
 BASE_TIME = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
 
@@ -393,3 +396,97 @@ async def test_measurement_schedule_executes_configured_and_skips_missing(
     ).json()
     assert answers["total"] == 1
     assert answers["items"][0]["platform"] == "openai_compatible"
+
+
+async def test_signed_schedule_executes_with_sealed_target(client, sample_site: str) -> None:
+    secret = SIGNED_PATH_TOKEN
+    created = client.post(
+        "/api/v1/schedules",
+        json={
+            "kind": "indexing_recheck",
+            "site_url": f"{sample_site}/signed?sig={secret}",
+            "key_pages": [f"{sample_site}/signed?sig={secret}&token=SCHED_KEY_SECRET"],
+            "interval_seconds": 60,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert secret not in created.text
+    assert "SCHED_KEY_SECRET" not in created.text
+    assert "REDACTED" in created.json()["site_url"]
+    schedule_id = created.json()["id"]
+
+    with session_scope() as session:
+        task = session.get(ScheduledTask, schedule_id)
+        assert task is not None
+        assert task.target_sealed
+        stored = json.dumps(task.target, ensure_ascii=False)
+    assert secret not in stored
+    assert "SCHED_KEY_SECRET" not in stored
+
+    clock = FakeClock(datetime.now(UTC) + timedelta(seconds=1))
+    scheduler = TaskScheduler(
+        build_handlers(), worker_id="w1", lease_seconds=300, clock=clock
+    )
+    assert await scheduler.run_due() == [schedule_id]
+
+    run = client.get(f"/api/v1/schedules/{schedule_id}/runs").json()["items"][0]
+    assert run["status"] == "succeeded", run
+    assert run["detail"]["status"] == "ok"
+    check = client.get("/api/v1/indexing/checks").json()
+    assert check["total"] == 1
+    assert SIGNED_PATH_TOKEN not in json.dumps(check, ensure_ascii=False)
+
+
+def test_signed_schedule_rejected_without_seal_key(client, sample_site: str, monkeypatch) -> None:
+    monkeypatch.setattr(
+        schedules_route,
+        "get_settings",
+        lambda: Settings(app_env="local", geo_url_seal_key=""),
+    )
+
+    secret = "NO_KEY_SCHEDULE_SECRET"
+    response = client.post(
+        "/api/v1/schedules",
+        json={
+            "kind": "indexing_recheck",
+            "site_url": f"{sample_site}/signed?sig={secret}",
+            "interval_seconds": 60,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "URL_SEAL_KEY_REQUIRED"
+    assert secret not in response.text
+
+
+async def test_tampered_schedule_sealed_target_fails_with_code(
+    client, sample_site: str
+) -> None:
+    created = client.post(
+        "/api/v1/schedules",
+        json={
+            "kind": "indexing_recheck",
+            "site_url": f"{sample_site}/signed?sig={SIGNED_PATH_TOKEN}",
+            "interval_seconds": 60,
+        },
+    )
+    assert created.status_code == 201, created.text
+    schedule_id = created.json()["id"]
+
+    with session_scope() as session:
+        task = session.get(ScheduledTask, schedule_id)
+        assert task is not None and task.target_sealed
+        token = task.target_sealed
+        index = len(token) // 2
+        replacement = "A" if token[index] != "A" else "B"
+        task.target_sealed = token[:index] + replacement + token[index + 1 :]
+
+    clock = FakeClock(datetime.now(UTC) + timedelta(seconds=1))
+    scheduler = TaskScheduler(
+        build_handlers(), worker_id="w1", lease_seconds=300, clock=clock
+    )
+    assert await scheduler.run_due() == [schedule_id]
+
+    run = client.get(f"/api/v1/schedules/{schedule_id}/runs").json()["items"][0]
+    assert run["status"] == "failed"
+    assert run["error_code"] == "URL_SEAL_DECRYPT_FAILED"
+    assert "SIGNED_SITE_OK" not in json.dumps(run, ensure_ascii=False)

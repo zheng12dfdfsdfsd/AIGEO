@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Query, Response
 
 from app.api.errors import ApiError
+from app.config import get_settings
 from app.core.audit_service import as_utc
 from app.core.redaction import redact_url
+from app.core.url_seal import (
+    UrlSealError,
+    is_redacted_url,
+    open_sealed_url,
+    requires_seal,
+    seal_url,
+)
 from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
 from app.db.session import session_scope
@@ -43,6 +52,7 @@ def _summary(task: ScheduledTask) -> ScheduleSummary:
         label=target.get("label"),
         interval_seconds=task.interval_seconds,
         enabled=task.enabled,
+        needs_rebuild=bool(task.needs_rebuild),
         next_run_at=as_utc(task.next_run_at),
         last_run_at=as_utc(task.last_run_at),
         last_status=task.last_status,
@@ -78,6 +88,42 @@ def _get_or_404(session, schedule_id: str) -> ScheduledTask:
     return task
 
 
+def _seal_target(payload: dict, key: str) -> str:
+    return seal_url(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        key,
+    )
+
+
+def _executable_site_url(task: ScheduledTask) -> str:
+    """读取可执行 site_url：优先解密密封副本，绝不回退到脱敏地址。"""
+    if task.target_sealed:
+        seal_key = (get_settings().geo_url_seal_key or "").strip()
+        if not seal_key:
+            raise ApiError(
+                409,
+                "URL_SEAL_KEY_MISSING",
+                "未配置 GEO_URL_SEAL_KEY，无法解密定时任务可执行地址",
+            )
+        try:
+            payload = json.loads(open_sealed_url(task.target_sealed, seal_key))
+        except (UrlSealError, ValueError, TypeError) as exc:
+            raise ApiError(
+                409,
+                "URL_SEAL_DECRYPT_FAILED",
+                "定时任务可执行地址解密失败，请重建任务",
+            ) from exc
+        return str((payload or {}).get("site_url") or "")
+    site_url = str((task.target or {}).get("site_url") or "")
+    if is_redacted_url(site_url):
+        raise ApiError(
+            409,
+            "SCHEDULE_TARGET_UNEXECUTABLE",
+            "定时任务地址已脱敏且无密封副本，请删除后重建",
+        )
+    return site_url
+
+
 def _normalized_platforms(names: list[str]) -> list[str]:
     normalized = [name.strip().lower() for name in names if name.strip()]
     unknown = [name for name in normalized if name not in MEASUREMENT_PLATFORM_NAMES]
@@ -95,6 +141,7 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
     clock = SystemClock()
     now = clock.now()
     target: dict = {}
+    target_sealed: str | None = None
     if payload.kind == "indexing_recheck":
         if not (payload.site_url or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "收录复检任务必须提供 site_url")
@@ -103,11 +150,23 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
             key_pages = [normalize_url(url).url for url in payload.key_pages]
         except InvalidUrlError as exc:
             raise ApiError(422, exc.code, exc.message) from exc
-        # 定时任务会被持久化并由后续进程执行；凭据型查询参数不允许落库。
+        executable = {"site_url": site.url, "key_pages": key_pages}
+        seal_required = any(
+            requires_seal(item) for item in [executable["site_url"], *key_pages]
+        )
+        seal_key = (get_settings().geo_url_seal_key or "").strip()
+        if seal_required and not seal_key:
+            raise ApiError(
+                422,
+                "URL_SEAL_KEY_REQUIRED",
+                "未配置 GEO_URL_SEAL_KEY，无法创建带签名参数的定时任务",
+            )
+        # 展示用 target 一律脱敏；可执行地址只以密文形态落库。
         target = {
             "site_url": redact_url(site.url),
             "key_pages": [redact_url(url) for url in key_pages],
         }
+        target_sealed = _seal_target(executable, seal_key) if seal_required else None
     else:
         if not (payload.question_set_id or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "定时监测任务必须提供 question_set_id")
@@ -131,6 +190,7 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
         id=str(uuid.uuid4()),
         kind=payload.kind,
         target=target,
+        target_sealed=target_sealed,
         interval_seconds=payload.interval_seconds,
         enabled=True,
         next_run_at=next_run_at,
@@ -166,11 +226,24 @@ def update_schedule(scheduleId: str, payload: ScheduleUpdateRequest) -> Schedule
             if task.kind != "indexing_recheck":
                 raise ApiError(422, "VALIDATION_ERROR", "只有收录复检任务可以更新 key_pages")
             try:
-                target["key_pages"] = [
-                    redact_url(normalize_url(url).url) for url in payload.key_pages
-                ]
+                key_pages = [normalize_url(url).url for url in payload.key_pages]
             except InvalidUrlError as exc:
                 raise ApiError(422, exc.code, exc.message) from exc
+            site_url = _executable_site_url(task)
+            executable = {"site_url": site_url, "key_pages": key_pages}
+            seal_required = any(
+                requires_seal(item) for item in [site_url, *key_pages]
+            )
+            seal_key = (get_settings().geo_url_seal_key or "").strip()
+            if seal_required and not seal_key:
+                raise ApiError(
+                    422,
+                    "URL_SEAL_KEY_REQUIRED",
+                    "未配置 GEO_URL_SEAL_KEY，无法保存带签名参数的定时任务",
+                )
+            target["key_pages"] = [redact_url(url) for url in key_pages]
+            task.target_sealed = _seal_target(executable, seal_key) if seal_required else None
+            task.needs_rebuild = False
         if payload.platforms is not None:
             if task.kind != "measurement_monitor":
                 raise ApiError(422, "VALIDATION_ERROR", "只有定时监测任务可以更新 platforms")
@@ -179,6 +252,12 @@ def update_schedule(scheduleId: str, payload: ScheduleUpdateRequest) -> Schedule
             target["label"] = payload.label
         task.target = target
         if payload.enabled is not None:
+            if payload.enabled and task.needs_rebuild:
+                raise ApiError(
+                    422,
+                    "SCHEDULE_REBUILD_REQUIRED",
+                    "历史任务地址已脱敏且无法还原，请删除后重建再启用",
+                )
             task.enabled = payload.enabled
             if payload.enabled and as_utc(task.next_run_at) < now:
                 task.next_run_at = now
@@ -201,6 +280,12 @@ def delete_schedule(scheduleId: str) -> Response:
 def run_now(scheduleId: str) -> ScheduleSummary:
     with session_scope() as session:
         task = _get_or_404(session, scheduleId)
+        if task.needs_rebuild:
+            raise ApiError(
+                422,
+                "SCHEDULE_REBUILD_REQUIRED",
+                "历史任务地址已脱敏且无法还原，请删除后重建再执行",
+            )
         store.enqueue_now(session, task, SystemClock().now())
         return _summary(task)
 

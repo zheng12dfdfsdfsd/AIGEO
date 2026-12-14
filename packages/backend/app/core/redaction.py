@@ -20,7 +20,7 @@ import re
 import traceback
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 REDACTED = "[REDACTED]"
 
@@ -131,10 +131,57 @@ _HEADER_RE = re.compile(
 _BEARER_RE = re.compile(
     r"(?i)\b(?P<scheme>bearer|basic|digest)\s+(?P<value>[A-Za-z0-9._~+/=-]{6,})"
 )
-_QUERY_PAIR_RE = re.compile(r"(?P<prefix>[?&](?P<key>[^=&\s#]+)=)(?P<value>[^&\s#'\"]+)")
+# 参数值终止符：空白、& / ;、中英文标点与引号。只替换值本身，保留后续文案。
+_VALUE_STOP = r"\s&;，。；、（）()\"'“”‘’"
+_VALUE_STOP_RE = re.compile(rf"[{_VALUE_STOP}]")
+_ENCODED_REDACTED = quote(REDACTED, safe="")
+_ENCODED_SEPARATOR_RE = re.compile(r"(?i)(%3b)")
+_PARAM_SEPARATOR_RE = re.compile(r"([&;])")
+# 文本中的查询串：? / # / ; 或 %3B 开头，body 只取到空白、引号或 < >。
+_TEXT_QUERY_RE = re.compile(r"(?i)(?P<lead>[?#;]|%3b)(?P<body>[^\s#\"'<>]*)")
 _KV_RE = re.compile(
-    r"(?i)\b(?P<key>[A-Za-z0-9_.-]+)" + _KEY_VALUE_SEPARATOR + r"(?P<value>[^\s,;&\"'}\]]+)"
+    r"(?i)\b(?P<key>[A-Za-z0-9_.-]+)" + _KEY_VALUE_SEPARATOR
+    + rf"(?P<value>[^{_VALUE_STOP},}}\[\]]+)"
 )
+
+
+def _redact_param_value(value: str, *, encode_value: bool) -> str:
+    """只替换值本身，遇到终止符立即停止，避免吞掉后续中文文案。"""
+    stop = _VALUE_STOP_RE.search(value)
+    tail = ""
+    if stop:
+        value, tail = value[: stop.start()], value[stop.start() :]
+    replacement = _ENCODED_REDACTED if encode_value else REDACTED
+    return f"{replacement}{tail}"
+
+
+def _redact_param_part(part: str, *, encode_value: bool) -> str:
+    if "=" not in part:
+        return part
+    key, value = part.split("=", 1)
+    if is_sensitive_key(key):
+        return f"{key}={_redact_param_value(value, encode_value=encode_value)}"
+    if _ENCODED_SEPARATOR_RE.search(value):
+        # a=1%3Btoken=SECRET：编码分号后的参数同样要脱敏；
+        # 但敏感键的值在上面已整体替换，不会被再次拆分。
+        chunks = _ENCODED_SEPARATOR_RE.split(value)
+        rebuilt: list[str] = []
+        for index, chunk in enumerate(chunks):
+            if _ENCODED_SEPARATOR_RE.fullmatch(chunk) or index == 0:
+                rebuilt.append(chunk)
+            else:
+                rebuilt.append(_redact_param_part(chunk, encode_value=True))
+        return f"{key}=" + "".join(rebuilt)
+    return part
+
+
+def _redact_params(text: str, *, encode_value: bool) -> str:
+    """按 & / ; 拆分参数逐个脱敏，保留原始分隔符与非敏感参数。"""
+    pieces = _PARAM_SEPARATOR_RE.split(text)
+    return "".join(
+        piece if piece in ("&", ";") else _redact_param_part(piece, encode_value=encode_value)
+        for piece in pieces
+    )
 
 
 def _redact_json_pair(match: re.Match[str]) -> str:
@@ -147,17 +194,12 @@ def _redact_header(match: re.Match[str]) -> str:
     return f"{match.group('key')}: {REDACTED}"
 
 
-def _redact_query_pair(match: re.Match[str]) -> str:
-    if not is_sensitive_key(match.group("key")):
-        return match.group(0)
-    return f"{match.group('prefix')}{REDACTED}"
+def _redact_text_query(match: re.Match[str]) -> str:
+    return f"{match.group('lead')}{_redact_params(match.group('body'), encode_value=False)}"
 
 
 def _redact_kv(match: re.Match[str]) -> str:
     if not is_sensitive_key(match.group("key")):
-        return match.group(0)
-    if match.group("value").startswith("[REDACTED"):
-        # 查询串规则已脱敏过，避免二次替换多出一个右括号。
         return match.group(0)
     original = match.group(0)
     separator = "=" if "=" in original else ":"
@@ -172,13 +214,17 @@ def redact_text(value: str | None) -> str:
     text = _JSON_PAIR_RE.sub(_redact_json_pair, text)
     text = _HEADER_RE.sub(_redact_header, text)
     text = _BEARER_RE.sub(lambda match: f"{match.group('scheme')} {REDACTED}", text)
-    text = _QUERY_PAIR_RE.sub(_redact_query_pair, text)
+    text = _TEXT_QUERY_RE.sub(_redact_text_query, text)
     text = _KV_RE.sub(_redact_kv, text)
     return text
 
 
 def redact_url(url: str | None) -> str:
-    """脱敏 URL：去掉 userinfo，并把敏感查询参数的值替换为 ``[REDACTED]``。"""
+    """脱敏 URL：去掉 userinfo，并处理 query 与 fragment 中的敏感参数。
+
+    支持 ``&`` / ``;`` 分隔、``%3B`` 编码分隔符与编码后的键名；无敏感参数时
+    原样返回，避免改写非敏感参数的编码形式。
+    """
     if not url:
         return ""
     try:
@@ -191,12 +237,12 @@ def redact_url(url: str | None) -> str:
     netloc = parts.netloc
     if "@" in netloc:
         netloc = netloc.rsplit("@", 1)[1]
-    pairs = parse_qsl(parts.query, keep_blank_values=True)
-    query = urlencode(
-        [(key, REDACTED if is_sensitive_key(key) else value) for key, value in pairs],
-        doseq=True,
-    )
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    query = _redact_params(parts.query, encode_value=True)
+    fragment = _redact_params(parts.fragment, encode_value=True)
+    if netloc == parts.netloc and query == parts.query and fragment == parts.fragment:
+        # 无敏感参数时原样返回，避免 urlencode 改写非敏感参数的编码形式。
+        return str(url)
+    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
 
 
 def redact_value(value: Any) -> Any:

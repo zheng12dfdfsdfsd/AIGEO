@@ -77,6 +77,10 @@ def test_requires_seal_only_flags_credentials() -> None:
         assert requires_seal(f"https://example.com/a?{query}") is True
     for query in ("design=1", "assign=1", "signal=1", "keep=1"):
         assert requires_seal(f"https://example.com/a?{query}") is False
+    assert requires_seal("https://example.com/a#token=1") is True
+    assert requires_seal("https://example.com/a?a=1;token=1") is True
+    assert requires_seal("https://example.com/a?a=1%3Btoken=1") is True
+    assert requires_seal("https://example.com/a#section") is False
     assert is_redacted_url("https://example.com/a?sig=%5BREDACTED%5D") is True
     assert is_redacted_url("https://example.com/a") is False
 

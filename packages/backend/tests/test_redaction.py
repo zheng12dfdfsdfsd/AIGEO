@@ -661,3 +661,59 @@ def test_batch_audits_redact_url_credentials_everywhere(client, sample_site: str
     content = log_path.read_text(encoding="utf-8")
     _assert_secrets_absent(content, secrets)
     assert REDACTED in content
+
+
+@pytest.mark.parametrize(
+    ("url", "secret"),
+    [
+        ("http://x/article#token=FRAG_TOKEN", "FRAG_TOKEN"),
+        ("http://x/article#sig=FRAG_SIG", "FRAG_SIG"),
+        ("http://x/article#/route?token=FRAG_ROUTE_TOKEN", "FRAG_ROUTE_TOKEN"),
+        ("https://x/article?a=1;token=EDGE_SEMI", "EDGE_SEMI"),
+        ("https://x/article?a=1;SIG=EDGE_SEMI_SIG;keep=1", "EDGE_SEMI_SIG"),
+        ("https://x/article?a=1%3Btoken=ENCODED_SEP", "ENCODED_SEP"),
+        ("https://x/article?a=1%3Bsig=ENCODED_SEP_SIG", "ENCODED_SEP_SIG"),
+        ("https://x/article?%74oken=ENCODED_KEY", "ENCODED_KEY"),
+        ("https://x/article?TOKEN=CASE_SECRET", "CASE_SECRET"),
+        ("https://x/article?token=VALUE%3BSECRET", "VALUE%3BSECRET"),
+    ],
+)
+def test_redact_url_covers_fragment_semicolon_and_encoding_variants(
+    url: str, secret: str
+) -> None:
+    redacted = redact_url(url)
+    assert secret not in redacted
+    assert "REDACTED" in redacted
+
+
+def test_redact_url_leaves_clean_url_byte_identical() -> None:
+    for url in (
+        "https://example.com/article?design=keep&page=2%3B3#section",
+        "https://example.com/article?keep=1&assign=2#top",
+        "https://example.com/article",
+    ):
+        assert redact_url(url) == url
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_tail"),
+    [
+        ("收录状态变化：https://example.com/a?sig=SIG（ok → partial）", "（ok → partial）"),
+        ("收录状态变化：https://example.com/a?sig=SIG（ok → partial）。", "（ok → partial）。"),
+        ("诊断分数变化：https://example.com/a?token=SIG（62 → 45），请复核", "（62 → 45），请复核"),
+        ("告警：https://example.com/a?sig=SIG（ok；partial）、备注", "（ok；partial）、备注"),
+    ],
+)
+def test_redact_text_keeps_chinese_punctuation_after_value(
+    text: str, expected_tail: str
+) -> None:
+    redacted = redact_text(text)
+    assert "SIG" not in redacted
+    assert REDACTED in redacted
+    assert redacted.endswith(expected_tail), redacted
+
+
+def test_redact_text_does_not_swallow_chinese_after_plain_kv() -> None:
+    redacted = redact_text("状态：token=SECRET（ok → partial），完成")
+    assert "SECRET" not in redacted
+    assert redacted.endswith("（ok → partial），完成")

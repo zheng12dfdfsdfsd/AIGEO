@@ -24,6 +24,7 @@ class TaskSpec:
     id: str
     kind: str
     target: dict[str, Any]
+    target_sealed: str | None
     interval_seconds: int
     claimed_at: datetime
 
@@ -72,6 +73,7 @@ def claim_due_tasks(
                 id=task.id,
                 kind=task.kind,
                 target=dict(task.target or {}),
+                target_sealed=task.target_sealed,
                 interval_seconds=task.interval_seconds,
                 claimed_at=now,
             )

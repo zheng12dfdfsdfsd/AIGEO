@@ -40,6 +40,7 @@ class ScheduleSummary(BaseModel):
     label: str | None
     interval_seconds: int
     enabled: bool
+    needs_rebuild: bool
     next_run_at: datetime
     last_run_at: datetime | None
     last_status: ScheduleStatus | None

@@ -1,8 +1,14 @@
-"""Alembic 迁移测试：空库一条命令建到最新结构。"""
+"""Alembic 迁移测试：空库一条命令建到最新结构 & 历史凭据清洗。"""
 
-from sqlalchemy import create_engine, inspect
+from __future__ import annotations
 
-from app.db.migrations import upgrade_to_head
+import json
+
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect, text
+
+from alembic import command
+from app.db.migrations import BACKEND_ROOT, upgrade_to_head
 
 
 def test_upgrade_creates_latest_schema(tmp_path) -> None:
@@ -77,3 +83,229 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert {"kind", "severity", "entity_id", "read_at"} <= {
         column["name"] for column in inspector.get_columns("alerts")
     }
+    assert {"target_sealed", "needs_rebuild"} <= {
+        column["name"] for column in inspector.get_columns("scheduled_tasks")
+    }
+
+
+def _alembic_config(url: str) -> Config:
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return config
+
+
+def _insert_legacy_rows(engine) -> None:
+    stamp = "2026-01-01 00:00:00"
+    audit_id = "legacy-audit"
+    clean_audit_id = "clean-audit"
+    dirty_task_id = "legacy-task"
+    clean_task_id = "clean-task"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO audits "
+                "(id, url, normalized_url, status, stage, ai_mode, rules_version, "
+                " result, created_at, updated_at) "
+                "VALUES (:id, :url, :normalized, 'succeeded', 'done', 'local', '1.0.0', "
+                " :result, :stamp, :stamp)"
+            ),
+            {
+                "id": audit_id,
+                "url": "https://example.com/a?token=AUDIT_TOKEN",
+                "normalized": "https://example.com/a?token=AUDIT_TOKEN",
+                "result": json.dumps(
+                    {
+                        "url": "https://example.com/a?token=RESULT_TOKEN",
+                        "final_url": "https://example.com/a?sig=FINAL_SIG",
+                        "fetch": {
+                            "redirect_chain": [
+                                "https://example.com/a?token=CHAIN_TOKEN"
+                            ]
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                "stamp": stamp,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO audits "
+                "(id, url, normalized_url, status, stage, ai_mode, rules_version, "
+                " result, created_at, updated_at) "
+                "VALUES (:id, :url, :url, 'succeeded', 'done', 'local', '1.0.0', "
+                " NULL, :stamp, :stamp)"
+            ),
+            {
+                "id": clean_audit_id,
+                "url": "https://example.com/clean?design=keep",
+                "stamp": stamp,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO indexing_checks "
+                "(id, site_url, status, source, files, pages, created_at) "
+                "VALUES (:id, :site_url, 'ok', 'manual', :files, :pages, :stamp)"
+            ),
+            {
+                "id": "legacy-check",
+                "site_url": "https://example.com/?token=CHECK_TOKEN",
+                "files": json.dumps(
+                    [
+                        {
+                            "kind": "robots_txt",
+                            "url": "https://example.com/robots.txt?sig=FILE_SIG",
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                "pages": json.dumps(
+                    [
+                        {
+                            "url": "https://example.com/a?sig=PAGE_SIG",
+                            "accessible": True,
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                "stamp": stamp,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO alerts "
+                "(id, kind, severity, title, message, entity_type, entity_id, data, created_at) "
+                "VALUES (:id, 'indexing_status_changed', 'warning', :title, :message, "
+                " 'site', :entity_id, :data, :stamp)"
+            ),
+            {
+                "id": "legacy-alert",
+                "title": (
+                    "收录状态变化：https://example.com/?token=ALERT_TOKEN"
+                    "（ok → partial）"
+                ),
+                "message": "复检地址 https://example.com/a?sig=ALERT_SIG",
+                "entity_id": "https://example.com/a?token=ENTITY_TOKEN",
+                "data": json.dumps(
+                    {"site_url": "https://example.com/a?sig=DATA_SIG"},
+                    ensure_ascii=False,
+                ),
+                "stamp": stamp,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO scheduled_tasks "
+                "(id, kind, target, interval_seconds, enabled, next_run_at, "
+                " run_count, failure_count, created_at, updated_at) "
+                "VALUES (:id, 'indexing_recheck', :target, 3600, 1, :stamp, "
+                " 0, 0, :stamp, :stamp)"
+            ),
+            {
+                "id": dirty_task_id,
+                "target": json.dumps(
+                    {
+                        "site_url": "https://example.com/?a=1;token=TASK_TOKEN",
+                        "key_pages": [
+                            "https://example.com/a#sig=TASK_FRAG_SIG"
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                "stamp": stamp,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO scheduled_tasks "
+                "(id, kind, target, interval_seconds, enabled, next_run_at, "
+                " run_count, failure_count, created_at, updated_at) "
+                "VALUES (:id, 'indexing_recheck', :target, 3600, 1, :stamp, "
+                " 0, 0, :stamp, :stamp)"
+            ),
+            {
+                "id": clean_task_id,
+                "target": json.dumps(
+                    {"site_url": "https://example.com/", "key_pages": []},
+                    ensure_ascii=False,
+                ),
+                "stamp": stamp,
+            },
+        )
+
+
+def _assert_legacy_rows_cleaned(engine) -> None:
+    with engine.connect() as conn:
+        audits = conn.execute(
+            text("SELECT * FROM audits WHERE id IN ('legacy-audit', 'clean-audit')")
+        ).mappings()
+        audit_by_id = {row["id"]: row for row in audits}
+        legacy = audit_by_id["legacy-audit"]
+        blob = json.dumps(dict(legacy), ensure_ascii=False)
+        for secret in ("AUDIT_TOKEN", "RESULT_TOKEN", "FINAL_SIG", "CHAIN_TOKEN"):
+            assert secret not in blob
+        result = json.loads(legacy["result"])
+        assert "REDACTED" in result["final_url"]
+        clean = audit_by_id["clean-audit"]
+        assert clean["url"] == "https://example.com/clean?design=keep"
+
+        check = conn.execute(
+            text("SELECT * FROM indexing_checks WHERE id = 'legacy-check'")
+        ).mappings().one()
+        blob = json.dumps(dict(check), ensure_ascii=False)
+        for secret in ("CHECK_TOKEN", "FILE_SIG", "PAGE_SIG"):
+            assert secret not in blob
+        assert "REDACTED" in check["site_url"]
+
+        alert = conn.execute(
+            text("SELECT * FROM alerts WHERE id = 'legacy-alert'")
+        ).mappings().one()
+        blob = json.dumps(dict(alert), ensure_ascii=False)
+        for secret in ("ALERT_TOKEN", "ALERT_SIG", "ENTITY_TOKEN", "DATA_SIG"):
+            assert secret not in blob
+        assert alert["title"].endswith("（ok → partial）")
+        assert "REDACTED" in alert["title"]
+
+        tasks = conn.execute(
+            text(
+                "SELECT * FROM scheduled_tasks "
+                "WHERE id IN ('legacy-task', 'clean-task')"
+            )
+        ).mappings()
+        task_by_id = {row["id"]: row for row in tasks}
+        dirty = task_by_id["legacy-task"]
+        blob = json.dumps(dict(dirty), ensure_ascii=False)
+        for secret in ("TASK_TOKEN", "TASK_FRAG_SIG"):
+            assert secret not in blob
+        assert bool(dirty["enabled"]) is False
+        assert bool(dirty["needs_rebuild"]) is True
+        assert dirty["target_sealed"] is None
+        clean_task = task_by_id["clean-task"]
+        assert bool(clean_task["enabled"]) is True
+        assert bool(clean_task["needs_rebuild"]) is False
+
+
+def test_redact_history_migration_upgrade_downgrade_is_idempotent(tmp_path) -> None:
+    url = f"sqlite:///{tmp_path / 'redact-history.db'}"
+    config = _alembic_config(url)
+    command.upgrade(config, "20261215_0006")
+
+    engine = create_engine(url)
+    _insert_legacy_rows(engine)
+
+    command.upgrade(config, "head")
+    _assert_legacy_rows_cleaned(engine)
+
+    command.downgrade(config, "20261215_0006")
+    columns = {
+        column["name"] for column in inspect(engine).get_columns("scheduled_tasks")
+    }
+    assert "target_sealed" not in columns
+    assert "needs_rebuild" not in columns
+
+    # 回滚后再次升级：清洗保持幂等，已脱敏任务仍标记需要重建。
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    _assert_legacy_rows_cleaned(engine)
