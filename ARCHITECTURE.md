@@ -1,6 +1,6 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.4.0 收录复检与定时监测（定时任务、变化告警、JSON-LD/sitemap 生成）
+> 状态：v1.5.0 跨进程 URL 密封 + 调度/告警前端（收录复检历史、定时任务、告警、控制台监测卡）
 > 契约版本：API `v1` / OpenAPI `1.4.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
@@ -36,7 +36,7 @@
 - 多平台适配器（Perplexity / 豆包 / Kimi / OpenAI 兼容）与无 Key 降级；
 - 定时任务闭环：收录定时复检、问题集定时监测（无 Key 记为 skipped）、变化告警与已读；
 - 收录复检历史、JSON-LD 生成、sitemap 同源抓取；
-- 前端报告、趋势、收录、批量四个页面，以及测量页面。
+- 前端报告、趋势、收录（含复检历史与详情）、批量、定时任务、告警、控制台监测卡，以及测量页面。
 
 ### 1.4 仍未做
 
@@ -371,7 +371,7 @@ AIGEO/
 - `health_probes`：健康检查写探针。
 
 建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
-`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule`；
+`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal`；
 `init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。

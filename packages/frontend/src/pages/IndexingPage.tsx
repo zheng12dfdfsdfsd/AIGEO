@@ -36,7 +36,7 @@ export function IndexingPage() {
   const [error, setError] = useState<ApiError | null>(null);
   const [activeFile, setActiveFile] = useState<IndexingFileKey>("llms");
 
-  const [historySite, setHistorySite] = useState("https://example.com");
+  const [historySite, setHistorySite] = useState("");
   const [checks, setChecks] = useState<IndexingCheckRecord[]>([]);
   const [checkTotal, setCheckTotal] = useState(0);
   const [checksLoading, setChecksLoading] = useState(true);
@@ -296,7 +296,7 @@ export function IndexingPage() {
           <h2>复检历史</h2>
           <div className="button-row">
             <span className="muted small">
-              站点 {originOf(historySite) ?? historySite} · 共 {checkTotal} 条
+              {historySite ? `站点 ${originOf(historySite) ?? historySite}` : "全部站点"} · 共 {checkTotal} 条
             </span>
             <button type="button" className="ghost-button" onClick={reloadChecks}>
               <RefreshCw className="icon" aria-hidden="true" />
