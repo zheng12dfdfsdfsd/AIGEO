@@ -1,7 +1,7 @@
 """measurement: question_sets / measurement_questions / snapshots / runs / answers
 
-Revision ID: 20261214_0002
-Revises: 20261214_0001
+Revision ID: 20261214_0003
+Revises: 20261214_0002
 Create Date: 2026-12-14
 
 新增「真实调用 AI 平台测量可见性」所需的五张表。回答原文、引用、请求、
@@ -15,8 +15,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20261214_0002"
-down_revision: str | None = "20261214_0001"
+revision: str = "20261214_0003"
+down_revision: str | None = "20261214_0002"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -9,7 +9,7 @@
 - 无 Key 时不产生任何伪造结果：调用入口返回 ``PLATFORM_NOT_CONFIGURED``；
 - 人工粘贴回答（``manual-answers``）走完全相同的分析口径。
 
-建表见 ``packages/backend/alembic/versions/20261214_0002_measurement.py``。
+建表见 ``packages/backend/alembic/versions/20261214_0003_measurement.py``。
 """
 
 from __future__ import annotations

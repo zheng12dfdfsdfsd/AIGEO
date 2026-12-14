@@ -1,7 +1,7 @@
 """测量链路数据库模型。
 
 放在测量模块内部而不是 ``app/db/models.py``，避免测量能力与诊断任务表耦合；
-统一复用 ``app.db.base.Base``，建表仍走 Alembic（``20261214_0002_measurement``）。
+统一复用 ``app.db.base.Base``，建表仍走 Alembic（``20261214_0003_measurement``）。
 
 关系：
     question_sets 1─N measurement_questions

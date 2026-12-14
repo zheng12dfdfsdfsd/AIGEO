@@ -1,9 +1,17 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.2.0 变更（fix/acceptance，仅新增，不改既有字段）：
+    - `POST /batches` 返回 `BatchCreateResponse`：在批次摘要之外逐条给出
+      accepted / rejected，非法 URL 不再导致整批失败；
+    - 新增 `BatchRejectedItem`，记录被拒绝的原始 URL、错误码与原因；
+    - 任务增加租约字段 `lease_expires_at`（迁移 20261214_0002），
+      长跑任务在租约有效期内不会被其他 Worker 重复领取；
+    - robots 判定修复：Allow/Disallow 按最长匹配且同级 Allow 优先。
 
     1.1.0 变更（feat/measurement，仅新增，不改既有字段）：
     - 新增 `measurement` 标签与 9 个接口：问题集管理、平台可用性、真实调用测量、
@@ -12,7 +20,7 @@ info:
     - 未配置平台 Key 时 `POST /measurement/question-sets/{id}/runs` 返回 409，
       不产生任何回答或分析（禁止伪造结果）；
     - 新增表：question_sets / measurement_questions / measurement_snapshots /
-      measurement_runs / measurement_answers（迁移 20261214_0002）。
+      measurement_runs / measurement_answers（迁移 20261214_0003）。
     - 前端契约字段未改动，`/audits`、`/batches`、`/indexing` 保持原样。
 
     约定：
