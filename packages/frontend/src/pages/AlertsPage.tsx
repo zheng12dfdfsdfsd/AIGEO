@@ -3,7 +3,7 @@ import { CheckCheck, RefreshCw } from "lucide-react";
 
 import { listAlerts, readAlert, readAllAlerts } from "../api/alerts";
 import { ApiError, toApiError } from "../api/client";
-import { alertDescription, alertTitle } from "../alertText";
+import { alertDescription } from "../alertText";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { indexingCheckPath, questionSetPath, reportPath } from "../router";
 import type { AlertItem, AlertKind } from "../types";
@@ -291,7 +291,7 @@ export function AlertsPage() {
                       </td>
                       <td>
                         <div className="cell-stack alert-content">
-                          <strong>{alertTitle(item)}</strong>
+                          <strong>{item.title}</strong>
                           <span className="muted small">{alertDescription(item)}</span>
                         </div>
                       </td>

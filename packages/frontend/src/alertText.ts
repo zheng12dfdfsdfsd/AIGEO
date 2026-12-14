@@ -89,10 +89,3 @@ export function alertDescription(item: AlertItem): string {
   }
   return item.message;
 }
-
-export function alertTitle(item: AlertItem): string {
-  if (item.kind === "indexing_status_changed" && typeof item.data.site_url === "string") {
-    return `收录状态变化：${item.data.site_url}`;
-  }
-  return item.title;
-}

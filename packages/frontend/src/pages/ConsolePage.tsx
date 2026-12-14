@@ -4,7 +4,6 @@ import { ArrowRight, Bell, CalendarClock, ListChecks } from "lucide-react";
 import { createAudit, listAudits } from "../api/audits";
 import { listAlerts } from "../api/alerts";
 import { listSchedules } from "../api/schedules";
-import { alertTitle } from "../alertText";
 import { ApiError, toApiError } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { navigate, reportPath } from "../router";
@@ -437,7 +436,7 @@ export function ConsolePage() {
                       <dd>
                         {latestAlert ? (
                           <a className="monitor-title" href="#/alerts">
-                            {alertTitle(latestAlert)}
+                            {latestAlert.title}
                           </a>
                         ) : (
                           <span className="muted small">暂无变化提醒</span>

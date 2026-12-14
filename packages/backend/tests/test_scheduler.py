@@ -490,3 +490,34 @@ async def test_tampered_schedule_sealed_target_fails_with_code(
     assert run["status"] == "failed"
     assert run["error_code"] == "URL_SEAL_DECRYPT_FAILED"
     assert "SIGNED_SITE_OK" not in json.dumps(run, ensure_ascii=False)
+
+
+def test_needs_rebuild_task_cannot_be_enabled_or_run(client, sample_site: str) -> None:
+    created = client.post(
+        "/api/v1/schedules",
+        json={
+            "kind": "indexing_recheck",
+            "site_url": f"{sample_site}/?token=REBUILD_SECRET",
+            "interval_seconds": 60,
+            "start_immediately": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    schedule_id = created.json()["id"]
+    with session_scope() as session:
+        task = session.get(ScheduledTask, schedule_id)
+        assert task is not None
+        task.needs_rebuild = True
+        task.enabled = False
+
+    enable = client.patch(f"/api/v1/schedules/{schedule_id}", json={"enabled": True})
+    assert enable.status_code == 422
+    assert enable.json()["error"]["code"] == "SCHEDULE_REBUILD_REQUIRED"
+
+    run_now = client.post(f"/api/v1/schedules/{schedule_id}/run")
+    assert run_now.status_code == 422
+    assert run_now.json()["error"]["code"] == "SCHEDULE_REBUILD_REQUIRED"
+
+    detail = client.get(f"/api/v1/schedules/{schedule_id}").json()
+    assert detail["needs_rebuild"] is True
+    assert detail["enabled"] is False
