@@ -40,7 +40,69 @@ export interface IndexingReport {
   checks: IndexingCheck[];
 }
 
-type IndexingFileKind = "llms_txt" | "sitemap_xml" | "robots_txt";
+export type IndexingFileKind = "llms_txt" | "sitemap_xml" | "robots_txt";
+
+export const INDEXING_FILE_LABELS: Record<IndexingFileKind, string> = {
+  llms_txt: "llms.txt",
+  sitemap_xml: "sitemap.xml",
+  robots_txt: "robots.txt",
+};
+
+export const INDEXING_FILE_ORDER: IndexingFileKind[] = [
+  "llms_txt",
+  "sitemap_xml",
+  "robots_txt",
+];
+
+export type IndexingCheckStatus = "ok" | "partial" | "failed";
+export type IndexingCheckSource = "manual" | "scheduled";
+
+export interface IndexingCheckFileResult {
+  kind: IndexingFileKind;
+  url: string;
+  accessible: boolean;
+  status_code: number | null;
+  content_type: string | null;
+  valid: boolean;
+  issues: string[];
+  error_code: string | null;
+  checked_at: string;
+}
+
+export interface IndexingCheckPageResult {
+  url: string;
+  accessible: boolean;
+  status_code: number | null;
+  error_code: string | null;
+  checked_at: string;
+}
+
+export interface IndexingCheckRecord {
+  id: string;
+  site_url: string;
+  status: IndexingCheckStatus;
+  source: IndexingCheckSource;
+  schedule_id: string | null;
+  files: IndexingCheckFileResult[];
+  pages: IndexingCheckPageResult[];
+  created_at: string;
+}
+
+export interface IndexingCheckListResponse {
+  items: IndexingCheckRecord[];
+  total: number;
+}
+
+export const INDEXING_CHECK_STATUS_LABELS: Record<IndexingCheckStatus, string> = {
+  ok: "正常",
+  partial: "部分异常",
+  failed: "失败",
+};
+
+export const INDEXING_CHECK_SOURCE_LABELS: Record<IndexingCheckSource, string> = {
+  manual: "手动复检",
+  scheduled: "定时任务",
+};
 
 interface IndexingArtifact {
   kind: IndexingFileKind;
@@ -186,4 +248,29 @@ export async function fetchIndexingReport(siteInput: string): Promise<IndexingRe
     }),
   ]);
   return mapReport(generated, validated);
+}
+
+export function triggerIndexingRecheck(
+  siteInput: string,
+  keyPages: string[] = [],
+): Promise<IndexingCheckRecord> {
+  return request<IndexingCheckRecord>("/api/v1/indexing/recheck", {
+    method: "POST",
+    body: JSON.stringify({ site_url: siteInput.trim(), key_pages: keyPages }),
+  });
+}
+
+export function listIndexingChecks(
+  siteUrl?: string,
+  limit = 100,
+): Promise<IndexingCheckListResponse> {
+  const search = new URLSearchParams({ limit: String(limit) });
+  if (siteUrl?.trim()) search.set("site_url", siteUrl.trim());
+  return request<IndexingCheckListResponse>(`/api/v1/indexing/checks?${search.toString()}`);
+}
+
+export function getIndexingCheck(checkId: string): Promise<IndexingCheckRecord> {
+  return request<IndexingCheckRecord>(
+    `/api/v1/indexing/checks/${encodeURIComponent(checkId)}`,
+  );
 }

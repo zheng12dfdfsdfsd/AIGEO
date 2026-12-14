@@ -1,4 +1,6 @@
 import type {
+  AlertKind,
+  AlertSeverity,
   AuditStatus,
   AuditStage,
   Dimension,
@@ -6,6 +8,8 @@ import type {
   MeasurementAnswerItem,
   MeasurementSource,
   MeasurementStatus,
+  ScheduleKind,
+  ScheduleStatus,
   Severity,
 } from "./types";
 
@@ -237,6 +241,67 @@ export function formatDurationMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} 毫秒`;
   return `${(ms / 1000).toFixed(1)} 秒`;
 }
+
+export function formatDuration(start: string | null, finish: string | null): string {
+  if (!start || !finish) return "—";
+  const ms = new Date(finish).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 60000) return formatDurationMs(ms);
+  return `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`;
+}
+
+export const SCHEDULE_KIND_LABELS: Record<ScheduleKind, string> = {
+  indexing_recheck: "收录复检",
+  measurement_monitor: "问题集监测",
+};
+
+export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
+  succeeded: "成功",
+  partial: "部分成功",
+  skipped: "已跳过",
+  failed: "失败",
+};
+
+export function scheduleStatusClass(status: ScheduleStatus | null): string {
+  switch (status) {
+    case "succeeded":
+      return "badge badge-ok";
+    case "partial":
+      return "badge status-partial";
+    case "failed":
+      return "badge status-failed";
+    default:
+      return "badge badge-neutral";
+  }
+}
+
+export function formatInterval(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+  const units: [number, string][] = [
+    [86400, "天"],
+    [3600, "小时"],
+    [60, "分钟"],
+  ];
+  for (const [size, label] of units) {
+    if (seconds % size === 0) {
+      const value = seconds / size;
+      return value === 1 ? `每${label}` : `每 ${value} ${label}`;
+    }
+  }
+  return `每 ${seconds} 秒`;
+}
+
+export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
+  indexing_status_changed: "收录状态变化",
+  audit_score_changed: "诊断分数变化",
+  visibility_changed: "可见性变化",
+};
+
+export const ALERT_SEVERITY_LABELS: Record<AlertSeverity, string> = {
+  info: "提示",
+  warning: "提醒",
+  critical: "严重",
+};
 
 export function platformEnvPrefix(platform: string): string {
   return `GEO_${platform.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;

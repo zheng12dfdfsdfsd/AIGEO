@@ -1,4 +1,6 @@
 import {
+  Bell,
+  CalendarClock,
   ClipboardList,
   FileSearch,
   LayoutDashboard,
@@ -19,6 +21,7 @@ interface Props {
   capabilities: CapabilitiesResponse | null;
   capabilitiesError: boolean;
   theme: Theme;
+  unreadAlerts: number | null;
   onToggleTheme: () => void;
 }
 
@@ -63,6 +66,13 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     title: "收录",
     items: [{ page: "indexing", href: "#/indexing", label: "收录管理", icon: Search }],
   },
+  {
+    title: "监测",
+    items: [
+      { page: "schedules", href: "#/schedules", label: "定时任务", icon: CalendarClock },
+      { page: "alerts", href: "#/alerts", label: "告警", icon: Bell },
+    ],
+  },
 ];
 
 function isActive(current: PageKey, page: PageKey): boolean {
@@ -73,6 +83,12 @@ function isActive(current: PageKey, page: PageKey): boolean {
       current === "measurement-question"
     );
   }
+  if (page === "indexing") {
+    return current === "indexing" || current === "indexing-check";
+  }
+  if (page === "schedules") {
+    return current === "schedules" || current === "schedule-detail";
+  }
   return current === page;
 }
 
@@ -81,6 +97,7 @@ export function AppSidebar({
   capabilities,
   capabilitiesError,
   theme,
+  unreadAlerts,
   onToggleTheme,
 }: Props) {
   return (
@@ -111,6 +128,11 @@ export function AppSidebar({
                 >
                   <Icon className="icon" aria-hidden="true" />
                   {item.label}
+                  {item.page === "alerts" && unreadAlerts ? (
+                    <span className="nav-badge" aria-label={`${unreadAlerts} 条未读`}>
+                      {unreadAlerts > 99 ? "99+" : unreadAlerts}
+                    </span>
+                  ) : null}
                 </a>
               );
             })}

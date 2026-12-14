@@ -2354,6 +2354,220 @@ select {
   min-width: 560px;
 }
 
+/* 定时任务 / 告警 / 复检历史 */
+.nav-badge {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.alert-ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.file-result-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.file-result {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+.file-result-ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.file-result-invalid {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.file-result-missing {
+  background: var(--bad-soft);
+  color: var(--bad-text);
+}
+
+.indexing-check-table {
+  min-width: 860px;
+}
+
+.indexing-detail-table {
+  min-width: 980px;
+}
+
+.schedule-table {
+  min-width: 980px;
+}
+
+.run-history-table {
+  min-width: 820px;
+}
+
+.alerts-table {
+  min-width: 960px;
+}
+
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.filter-select select {
+  height: 32px;
+}
+
+.alert-content {
+  max-width: 520px;
+}
+
+.alert-content strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.alert-content span {
+  white-space: normal;
+}
+
+.alert-row-unread td:first-child {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.editor-row td {
+  background: var(--surface-subtle);
+}
+
+.inline-editor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.interval-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.interval-picker select {
+  min-width: 140px;
+}
+
+.interval-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.interval-custom input {
+  width: 110px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  outline: none;
+  font-size: 13px;
+}
+
+.interval-custom input:focus {
+  border-color: var(--primary);
+}
+
+.field .interval-picker select {
+  width: auto;
+}
+
+.field .interval-custom input {
+  width: 110px;
+  height: 36px;
+}
+
+.checkbox-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.checkbox-line input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+
+.monitor-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.monitor-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12px;
+}
+
+.monitor-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.monitor-row dt {
+  color: var(--muted);
+}
+
+.monitor-row dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.monitor-title {
+  overflow: hidden;
+  color: var(--primary-text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitor-title:hover {
+  text-decoration: underline;
+}
+
 /* 响应式 */
 @media (max-width: 1180px) {
   .split {
