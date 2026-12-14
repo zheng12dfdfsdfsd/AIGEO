@@ -1,8 +1,10 @@
 import {
+  ClipboardList,
   FileSearch,
   LayoutDashboard,
   ListChecks,
   Search,
+  Server,
   TrendingUp,
   type LucideIcon,
 } from "lucide-react";
@@ -41,10 +43,38 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    title: "测量",
+    items: [
+      {
+        page: "measurement-platforms",
+        href: "#/measurement/platforms",
+        label: "平台状态",
+        icon: Server,
+      },
+      {
+        page: "measurement-questions",
+        href: "#/measurement/questions",
+        label: "问题集",
+        icon: ClipboardList,
+      },
+    ],
+  },
+  {
     title: "收录",
     items: [{ page: "indexing", href: "#/indexing", label: "收录管理", icon: Search }],
   },
 ];
+
+function isActive(current: PageKey, page: PageKey): boolean {
+  if (page === "measurement-questions") {
+    return (
+      current === "measurement-questions" ||
+      current === "measurement-question-new" ||
+      current === "measurement-question"
+    );
+  }
+  return current === page;
+}
 
 export function AppSidebar({
   current,
@@ -71,7 +101,7 @@ export function AppSidebar({
             <span className="nav-group-title">{group.title}</span>
             {group.items.map((item) => {
               const Icon = item.icon;
-              const active = current === item.page;
+              const active = isActive(current, item.page);
               return (
                 <a
                   key={item.page}

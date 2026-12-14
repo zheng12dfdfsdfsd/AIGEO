@@ -5,6 +5,10 @@ import { AppSidebar } from "./components/AppSidebar";
 import { BatchPage } from "./pages/BatchPage";
 import { ConsolePage } from "./pages/ConsolePage";
 import { IndexingPage } from "./pages/IndexingPage";
+import { MeasurementPlatformsPage } from "./pages/MeasurementPlatformsPage";
+import { QuestionSetNewPage } from "./pages/QuestionSetNewPage";
+import { QuestionSetPage } from "./pages/QuestionSetPage";
+import { QuestionSetsPage } from "./pages/QuestionSetsPage";
 import { ReportPage } from "./pages/ReportPage";
 import { TrendPage } from "./pages/TrendPage";
 import { useRoute } from "./router";
@@ -52,6 +56,15 @@ export default function App() {
           {route.page === "trend" ? <TrendPage /> : null}
           {route.page === "indexing" ? <IndexingPage /> : null}
           {route.page === "batch" ? <BatchPage /> : null}
+          {route.page === "measurement-platforms" ? <MeasurementPlatformsPage /> : null}
+          {route.page === "measurement-questions" ? <QuestionSetsPage /> : null}
+          {route.page === "measurement-question-new" ? <QuestionSetNewPage /> : null}
+          {route.page === "measurement-question" && route.questionSetId ? (
+            <QuestionSetPage
+              questionSetId={route.questionSetId}
+              view={route.measurementView ?? "overview"}
+            />
+          ) : null}
         </main>
 
         <footer className="footer">

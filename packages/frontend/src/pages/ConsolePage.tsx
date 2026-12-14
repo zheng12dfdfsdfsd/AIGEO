@@ -333,12 +333,6 @@ export function ConsolePage() {
                 <ul className="capability-list">
                   <li className="capability-item">
                     <div>
-                      <strong>AI 平台可见性</strong>
-                      <span>各生成式引擎中的推荐与引用情况</span>
-                    </div>
-                  </li>
-                  <li className="capability-item">
-                    <div>
                       <strong>竞品对比与问题集排名</strong>
                       <span>需要排名类的数据契约</span>
                     </div>

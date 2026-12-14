@@ -260,3 +260,271 @@ export interface BatchCreateResponse extends BatchSummary {
 export interface BatchDetail extends BatchSummary {
   items: AuditSummary[];
 }
+
+// AI 平台可见性测量（contracts/openapi.yaml：measurement，1.1.0 新增）
+export type MeasurementMode = "local_heuristic" | "external" | "manual";
+export type MeasurementStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
+export type MeasurementSource = "platform" | "manual";
+export type MeasurementCellStatus = "answered" | "failed";
+
+export interface PlatformCapability {
+  platform: string;
+  mode: MeasurementMode;
+  configured: boolean;
+  model: string | null;
+  base_url: string;
+  reason: string | null;
+}
+
+export interface PlatformCapabilityList {
+  items: PlatformCapability[];
+}
+
+export interface QuestionInput {
+  text: string;
+}
+
+export interface CompetitorInput {
+  brand: string;
+  aliases: string[];
+  domains: string[];
+}
+
+export interface QuestionSetCreateRequest {
+  name: string;
+  description?: string;
+  target_brand: string;
+  target_domain: string;
+  aliases?: string[];
+  competitors?: CompetitorInput[];
+  questions: QuestionInput[];
+}
+
+export interface QuestionItem {
+  id: string;
+  position: number;
+  text: string;
+}
+
+export interface QuestionSetSummary {
+  id: string;
+  name: string;
+  target_brand: string;
+  target_domain: string;
+  aliases: string[];
+  question_count: number;
+  created_at: string;
+}
+
+export interface QuestionSetDetail extends QuestionSetSummary {
+  description: string | null;
+  competitors: CompetitorInput[];
+  questions: QuestionItem[];
+}
+
+export interface QuestionSetListResponse {
+  items: QuestionSetSummary[];
+  total: number;
+}
+
+export interface MeasurementRunRequest {
+  platforms: string[];
+  label?: string | null;
+}
+
+export interface MeasurementError {
+  code: string;
+  message: string;
+  retryable: boolean;
+  http_status: number | null;
+}
+
+export interface BrandPosition {
+  brand: string;
+  first_start: number | null;
+  mention_count: number;
+  cited: boolean;
+  rank: number | null;
+}
+
+export interface AnswerAnalysis {
+  mentioned: boolean;
+  mention_count: number;
+  domain_mentioned: boolean;
+  cited: boolean;
+  citation_rank: number | null;
+  citations_to_target: number;
+  first_mention_start: number | null;
+  first_mention_ratio: number | null;
+  answer_word_count: number;
+  pwc: number;
+  visibility_share: number;
+  brand_rank: number | null;
+  brands_mentioned: number;
+  brand_positions: BrandPosition[];
+}
+
+export interface RequestMessage {
+  role: string;
+  content: string;
+}
+
+export interface RequestRecord {
+  endpoint: string;
+  model: string | null;
+  temperature: number;
+  max_tokens: number;
+  prompt_version: string;
+  messages: RequestMessage[];
+}
+
+export interface MeasurementAnswerItem {
+  id: string;
+  question_set_id: string;
+  snapshot_id: string;
+  run_id: string;
+  question_id: string | null;
+  question: string;
+  platform: string;
+  source: MeasurementSource;
+  model: string | null;
+  model_version: string | null;
+  answer: string;
+  citations: string[];
+  http_status: number | null;
+  latency_ms: number;
+  attempts: number;
+  request: RequestRecord | null;
+  raw_response: string | null;
+  analysis: AnswerAnalysis | null;
+  error: MeasurementError | null;
+  captured_at: string;
+}
+
+export interface MeasurementAnswerListResponse {
+  items: MeasurementAnswerItem[];
+  total: number;
+}
+
+export interface RunMetrics {
+  platform: string;
+  answered: number;
+  failed: number;
+  mention_rate: number;
+  domain_mention_rate: number;
+  citation_rate: number;
+  avg_first_mention_ratio: number | null;
+  pwc_total: number;
+  answer_word_total: number;
+  visibility_score: number;
+  avg_brand_rank: number | null;
+  top1_rate: number;
+}
+
+export interface MeasurementRunItem {
+  id: string;
+  platform: string;
+  mode: MeasurementMode;
+  model: string | null;
+  model_version: string | null;
+  status: MeasurementStatus;
+  answered: number;
+  failed: number;
+  metrics: RunMetrics | null;
+  error: MeasurementError | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SnapshotSummary {
+  id: string;
+  question_set_id: string;
+  label: string | null;
+  source: MeasurementSource;
+  status: MeasurementStatus;
+  platforms: string[];
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface SnapshotDetail extends SnapshotSummary {
+  runs: MeasurementRunItem[];
+}
+
+export interface ManualAnswerInput {
+  question_id: string | null;
+  question: string | null;
+  answer: string;
+  citations: string[];
+  model: string | null;
+  captured_at: string | null;
+}
+
+export interface ManualAnswersRequest {
+  platform: string;
+  label: string | null;
+  model: string | null;
+  answers: ManualAnswerInput[];
+}
+
+export interface ReportCell {
+  platform: string;
+  status: MeasurementCellStatus;
+  mentioned: boolean | null;
+  domain_mentioned: boolean | null;
+  cited: boolean | null;
+  citation_rank: number | null;
+  first_mention_ratio: number | null;
+  pwc: number | null;
+  visibility_share: number | null;
+  brand_rank: number | null;
+  error_code: string | null;
+}
+
+export interface ReportRow {
+  question_id: string;
+  question: string;
+  cells: Record<string, ReportCell>;
+}
+
+export interface MetricDelta {
+  baseline: number | null;
+  current: number | null;
+  delta: number | null;
+}
+
+export interface PlatformDelta {
+  mention_rate: MetricDelta;
+  citation_rate: MetricDelta;
+  visibility_score: MetricDelta;
+  avg_first_mention_ratio: MetricDelta;
+  avg_brand_rank: MetricDelta;
+}
+
+export interface QuestionDelta {
+  question_id: string;
+  question: string;
+  platform: string;
+  pwc_baseline: number | null;
+  pwc_current: number | null;
+  delta_pwc: number | null;
+  rank_baseline: number | null;
+  rank_current: number | null;
+}
+
+export interface SnapshotComparison {
+  baseline_snapshot_id: string;
+  current_snapshot_id: string;
+  platforms: Record<string, PlatformDelta>;
+  questions: QuestionDelta[];
+}
+
+export interface MeasurementReportResponse {
+  question_set_id: string;
+  current: SnapshotSummary;
+  baseline: SnapshotSummary | null;
+  platforms: string[];
+  rows: ReportRow[];
+  aggregates: RunMetrics[];
+  comparison: SnapshotComparison | null;
+}

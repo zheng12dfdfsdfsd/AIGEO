@@ -1,4 +1,12 @@
-import type { AuditStatus, AuditStage, Dimension, Grade, Severity } from "./types";
+import type {
+  AuditStatus,
+  AuditStage,
+  Dimension,
+  Grade,
+  MeasurementSource,
+  MeasurementStatus,
+  Severity,
+} from "./types";
 
 export const DIMENSION_ORDER: Dimension[] = [
   "authority",
@@ -159,3 +167,83 @@ export async function copyText(text: string): Promise<void> {
   document.execCommand("copy");
   document.body.removeChild(textarea);
 }
+
+// AI 平台可见性测量
+const PLATFORM_LABELS: Record<string, string> = {
+  perplexity: "Perplexity",
+  kimi: "Kimi",
+  doubao: "豆包",
+  openai_compatible: "OpenAI 兼容接口",
+  local: "本地规则",
+  manual: "人工粘贴",
+};
+
+export const MEASUREMENT_STATUS_LABELS: Record<MeasurementStatus, string> = {
+  queued: "排队中",
+  running: "进行中",
+  succeeded: "已完成",
+  partial: "部分成功",
+  failed: "失败",
+};
+
+export const MEASUREMENT_SOURCE_LABELS: Record<MeasurementSource, string> = {
+  platform: "平台调用",
+  manual: "人工粘贴",
+};
+
+const MEASUREMENT_ERROR_LABELS: Record<string, string> = {
+  PLATFORM_NOT_CONFIGURED: "平台未配置",
+  PLATFORM_TIMEOUT: "请求超时",
+  PLATFORM_NETWORK_ERROR: "网络异常",
+  PLATFORM_HTTP_ERROR: "平台返回错误",
+  PLATFORM_BAD_JSON: "返回内容无法解析",
+  PLATFORM_MALFORMED_RESPONSE: "返回结构异常",
+  PLATFORM_EMPTY_ANSWER: "回答为空",
+};
+
+export function platformLabel(platform: string): string {
+  return PLATFORM_LABELS[platform] ?? platform;
+}
+
+export function measurementErrorLabel(code: string): string {
+  return MEASUREMENT_ERROR_LABELS[code] ?? code;
+}
+
+export function formatRatio(value: number | null, digits = 0): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  return `${(value * 100).toFixed(digits)}%`;
+}
+
+export function formatDecimal(value: number | null, digits = 1): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  return value.toFixed(digits);
+}
+
+export function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
+  return `${(ms / 1000).toFixed(1)} 秒`;
+}
+
+export function platformEnvPrefix(platform: string): string {
+  return `GEO_${platform.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
+}
+
+/** 从平台可用性原因里解析缺失项，映射为需要配置的环境变量名。 */
+export function missingPlatformEnvVars(platform: string, reason: string | null): string[] {
+  if (!reason || reason.includes("不支持") || platform === "local") return [];
+  const matched = reason.match(/缺少\s*([A-Z_,，\s]+)/);
+  const names = matched
+    ? matched[1]
+        .split(/[,，\s]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : ["API_KEY", "MODEL"];
+  const keys = names.map((name) => `${platformEnvPrefix(platform)}_${name}`);
+  if (platform === "openai_compatible") {
+    const baseUrl = `${platformEnvPrefix(platform)}_BASE_URL`;
+    if (!keys.includes(baseUrl)) keys.push(baseUrl);
+  }
+  return keys;
+}
+
