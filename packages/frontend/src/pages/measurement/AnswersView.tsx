@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
 import { listMeasurementAnswers } from "../../api/measurement";
 import { ApiError, toApiError } from "../../api/client";
@@ -12,11 +12,14 @@ import {
   formatDecimal,
   formatDurationMs,
   formatRatio,
+  isTruncatedAnswer,
   measurementErrorLabel,
   platformLabel,
+  receivedWordCount,
 } from "../../utils";
 
 const ANSWER_LIMIT = 200;
+const ANSWER_PREVIEW_LIMIT = 800;
 
 interface Props {
   questionSet: QuestionSetDetail;
@@ -119,6 +122,7 @@ export function AnswersView({ questionSet }: Props) {
               <tbody>
                 {answers.map((answer) => {
                   const open = expandedId === answer.id;
+                  const truncated = isTruncatedAnswer(answer);
                   return (
                     <tr key={answer.id}>
                       <td className="answer-expand-col">
@@ -140,7 +144,14 @@ export function AnswersView({ questionSet }: Props) {
                       <td className="cell-note" title={answer.question}>
                         {answer.question}
                       </td>
-                      <td>{platformLabel(answer.platform)}</td>
+                      <td>
+                        <div className="cell-stack">
+                          <span>{platformLabel(answer.platform)}</span>
+                          {truncated ? (
+                            <span className="badge status-partial">中断/不完整</span>
+                          ) : null}
+                        </div>
+                      </td>
                       <td>
                         {answer.error ? (
                           <span className="muted">—</span>
@@ -193,12 +204,22 @@ export function AnswersView({ questionSet }: Props) {
 }
 
 function AnswerDetail({ answer }: { answer: MeasurementAnswerItem }) {
+  const truncated = isTruncatedAnswer(answer);
   return (
     <div className="answer-detail">
       <div className="answer-detail-main">
+        {truncated ? (
+          <div className="alert alert-warn answer-alert" role="status">
+            <AlertTriangle className="icon" aria-hidden="true" />
+            <span>
+              该回答在流式传输中断，内容不完整；已收到 {receivedWordCount(answer)} 字。
+            </span>
+          </div>
+        ) : null}
+
         <h4 className="detail-label">回答原文</h4>
         {answer.answer ? (
-          <pre className="answer-text">{answer.answer}</pre>
+          <AnswerText key={answer.id} text={answer.answer} wordCount={receivedWordCount(answer)} />
         ) : (
           <p className="inline-empty">本次调用没有返回回答正文。</p>
         )}
@@ -233,6 +254,18 @@ function AnswerDetail({ answer }: { answer: MeasurementAnswerItem }) {
         <div>
           <dt>平台</dt>
           <dd>{platformLabel(answer.platform)}</dd>
+        </div>
+        <div>
+          <dt>平台标识</dt>
+          <dd className="break">{answer.platform}</dd>
+        </div>
+        <div>
+          <dt>流式状态</dt>
+          <dd>{answer.request ? (truncated ? "中断，内容不完整" : "完整") : "—"}</dd>
+        </div>
+        <div>
+          <dt>已收到字数</dt>
+          <dd>{truncated ? `${receivedWordCount(answer)} 字` : "—"}</dd>
         </div>
         <div>
           <dt>来源</dt>
@@ -283,6 +316,31 @@ function AnswerDetail({ answer }: { answer: MeasurementAnswerItem }) {
           <dd className="break">{answer.snapshot_id}</dd>
         </div>
       </dl>
+    </div>
+  );
+}
+
+function AnswerText({ text, wordCount }: { text: string; wordCount: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const isLong = text.length > ANSWER_PREVIEW_LIMIT;
+
+  return (
+    <div className="answer-text-block">
+      <pre className={isLong && !expanded ? "answer-text answer-text-collapsed" : "answer-text"}>
+        {text}
+      </pre>
+      {isLong ? (
+        <div className="answer-text-actions">
+          <span className="muted small">共 {wordCount} 字</span>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "收起全文" : "展开查看全文"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -376,6 +376,9 @@ export interface RequestRecord {
   max_tokens: number;
   prompt_version: string;
   messages: RequestMessage[];
+  conversation_id: string | null;
+  citation_source: string | null;
+  truncated: boolean | null;
 }
 
 export interface MeasurementAnswerItem {

@@ -1932,6 +1932,20 @@ select {
   color: var(--text);
 }
 
+.snapshot-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.snapshot-interrupt-badge {
+  margin-left: 4px;
+}
+
 .metric-inline-row {
   display: flex;
   align-items: center;
@@ -2182,6 +2196,34 @@ select {
   word-break: break-word;
 }
 
+.answer-alert {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+.answer-text-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.answer-text-block .answer-text {
+  max-height: none;
+}
+
+.answer-text.answer-text-collapsed {
+  max-height: 220px;
+  overflow: hidden;
+}
+
+.answer-text-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .citation-list {
   list-style: decimal;
   padding-left: 20px;
@@ -2296,6 +2338,22 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.platform-table {
+  min-width: 720px;
+}
+
+.run-table {
+  min-width: 720px;
+}
+
+.compare-table {
+  min-width: 720px;
+}
+
+.compare-questions-table {
+  min-width: 560px;
+}
+
 /* 响应式 */
 @media (max-width: 1180px) {
   .split {
@@ -2394,6 +2452,84 @@ select {
 }
 
 @media (max-width: 640px) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 8px 12px 6px;
+    overflow: visible;
+  }
+
+  .brand {
+    flex: 1 1 auto;
+  }
+
+  .brand-text strong {
+    font-size: 13px;
+  }
+
+  .sidebar-foot {
+    margin-left: auto;
+  }
+
+  .nav {
+    order: 3;
+    flex: 0 0 100%;
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+
+  .nav-group {
+    flex-shrink: 0;
+  }
+
+  .nav-item {
+    flex-shrink: 0;
+    height: 30px;
+  }
+
+  .page {
+    padding: 14px 12px 28px;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  .footer {
+    padding: 12px;
+  }
+
+  .table-wrap {
+    max-height: 60vh;
+  }
+
+  .matrix-table {
+    min-width: 560px;
+  }
+
+  .matrix-question-col {
+    min-width: 150px;
+  }
+
+  .matrix-question {
+    min-width: 150px;
+    max-width: 190px;
+    font-size: 12px;
+  }
+
+  .matrix-cell {
+    min-width: 136px;
+  }
+
+  .answer-table {
+    min-width: 680px;
+  }
+
   .stat-row {
     grid-template-columns: minmax(0, 1fr);
   }

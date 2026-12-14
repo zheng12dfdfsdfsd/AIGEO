@@ -13,7 +13,14 @@ import {
   platformLabel,
 } from "../../utils";
 
-const PLATFORM_OPTIONS = ["perplexity", "kimi", "doubao", "openai_compatible"];
+const PLATFORM_OPTIONS = [
+  "perplexity",
+  "kimi",
+  "doubao",
+  "doubao_web",
+  "qwen_web",
+  "openai_compatible",
+];
 
 interface AnswerDraft {
   answer: string;
@@ -121,22 +128,18 @@ export function ManualAnswersView({ questionSet }: Props) {
 
         <div className="form-grid">
           <label className="field">
-            <span className="field-label">平台名称 *</span>
-            <input
-              list="manual-platform-options"
+            <span className="field-label">平台 *</span>
+            <select
               value={platform}
               onChange={(event) => setPlatform(event.target.value)}
-              placeholder="例如 perplexity"
-              maxLength={32}
               disabled={submitting}
-            />
-            <datalist id="manual-platform-options">
+            >
               {PLATFORM_OPTIONS.map((name) => (
                 <option key={name} value={name}>
                   {platformLabel(name)}
                 </option>
               ))}
-            </datalist>
+            </select>
           </label>
           <label className="field">
             <span className="field-label">模型</span>

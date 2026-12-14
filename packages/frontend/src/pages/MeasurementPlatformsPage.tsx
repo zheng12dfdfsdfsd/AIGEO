@@ -97,7 +97,7 @@ export function MeasurementPlatformsPage() {
               </span>
             </header>
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table platform-table">
                 <thead>
                   <tr>
                     <th scope="col">平台</th>
@@ -117,7 +117,7 @@ export function MeasurementPlatformsPage() {
                         <td>
                           <div className="cell-stack">
                             <strong>{platformLabel(item.platform)}</strong>
-                            <span className="muted small">{item.platform}</span>
+                            <span className="muted small chip-code">接口标识：{item.platform}</span>
                             <span className="cell-base-url" title={item.base_url}>
                               {item.base_url || "—"}
                             </span>
