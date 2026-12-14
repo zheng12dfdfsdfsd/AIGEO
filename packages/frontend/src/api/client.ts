@@ -1,10 +1,3 @@
-import type {
-  AuditDetail,
-  AuditListResponse,
-  AuditSummary,
-  CapabilitiesResponse,
-} from "./types";
-
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
 export class ApiError extends Error {
@@ -16,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -24,7 +17,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
   } catch {
-    throw new ApiError("NETWORK_ERROR", "无法连接后端服务，请确认 API 已启动");
+    throw new ApiError("NETWORK_ERROR", "无法连接服务，请确认后端已启动");
   }
 
   if (!response.ok) {
@@ -44,21 +37,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function createAudit(url: string): Promise<AuditSummary> {
-  return request<AuditSummary>("/api/v1/audits", {
-    method: "POST",
-    body: JSON.stringify({ url }),
-  });
-}
-
-export function getAudit(id: string): Promise<AuditDetail> {
-  return request<AuditDetail>(`/api/v1/audits/${id}`);
-}
-
-export function listAudits(limit = 20): Promise<AuditListResponse> {
-  return request<AuditListResponse>(`/api/v1/audits?limit=${limit}`);
-}
-
-export function getCapabilities(): Promise<CapabilitiesResponse> {
-  return request<CapabilitiesResponse>("/api/v1/meta/capabilities");
+export function toApiError(error: unknown, fallbackMessage: string): ApiError {
+  return error instanceof ApiError ? error : new ApiError("UNKNOWN", fallbackMessage);
 }
