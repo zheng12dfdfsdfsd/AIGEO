@@ -1,9 +1,19 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    AIGEO 平台 v1 接口契约（冻结版本）。
+    AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.1.0 变更（feat/measurement，仅新增，不改既有字段）：
+    - 新增 `measurement` 标签与 9 个接口：问题集管理、平台可用性、真实调用测量、
+      人工粘贴回答、回答查询、快照详情、报告矩阵与两次快照对比；
+    - 新增错误码：`PLATFORM_NOT_CONFIGURED` / `QUESTION_SET_NOT_FOUND` / `SNAPSHOT_NOT_FOUND`；
+    - 未配置平台 Key 时 `POST /measurement/question-sets/{id}/runs` 返回 409，
+      不产生任何回答或分析（禁止伪造结果）；
+    - 新增表：question_sets / measurement_questions / measurement_snapshots /
+      measurement_runs / measurement_answers（迁移 20261214_0002）。
+    - 前端契约字段未改动，`/audits`、`/batches`、`/indexing` 保持原样。
 
     约定：
     - 所有字段使用 snake_case；时间使用 RFC 3339 UTC（示例 `2026-01-01T00:00:00Z`）。
@@ -36,6 +46,8 @@ tags:
     description: 队列与任务指标
   - name: indexing
     description: 收录文件生成与校验
+  - name: measurement
+    description: AI 平台可见性测量（问题集、真实调用、回答分析、报告对比）
 
 paths:
   /api/v1/health/live:
@@ -327,6 +339,286 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/measurement/platforms:
+    get:
+      tags: [measurement]
+      operationId: listMeasurementPlatforms
+      summary: 测量平台可用性（未配置 Key 时 configured=false，reason 说明缺失项）
+      parameters:
+        - name: platforms
+          in: query
+          required: false
+          description: 逗号分隔的平台名；缺省取 GEO_MEASUREMENT_PLATFORMS / GEO_PLATFORM
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 平台能力列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformCapabilityList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets:
+    post:
+      tags: [measurement]
+      operationId: createQuestionSet
+      summary: 创建问题集（问题 + 目标品牌/域名/别名 + 可选竞品）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuestionSetCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionSetDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      tags: [measurement]
+      operationId: listQuestionSets
+      summary: 问题集列表
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 问题集列表（按创建时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionSetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets/{questionSetId}:
+    get:
+      tags: [measurement]
+      operationId: getQuestionSet
+      summary: 问题集详情
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 问题集详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionSetDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets/{questionSetId}/runs:
+    post:
+      tags: [measurement]
+      operationId: createMeasurementRun
+      summary: 真实调用所选平台测量（无 Key 返回 409，不产生伪造结果）
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeasurementRunRequest"
+      responses:
+        "202":
+          description: 快照已创建，后台执行真实调用；客户端轮询快照详情
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 快照详情地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 平台未配置（PLATFORM_NOT_CONFIGURED）或问题集为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets/{questionSetId}/manual-answers:
+    post:
+      tags: [measurement]
+      operationId: addManualAnswers
+      summary: 粘贴人工从平台获取的回答，走同一套分析
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualAnswersRequest"
+      responses:
+        "201":
+          description: 分析完成的人工回答快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets/{questionSetId}/report:
+    get:
+      tags: [measurement]
+      operationId: getMeasurementReport
+      summary: 问题集 × 平台 × 时间矩阵，可选两次快照对比
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: current_snapshot_id
+          in: query
+          required: false
+          description: 当前快照；缺省取最新快照
+          schema:
+            type: string
+        - name: baseline_snapshot_id
+          in: query
+          required: false
+          description: 基线快照；缺省取当前快照之前最近的一次
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 报告矩阵与对比
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeasurementReportResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/snapshots/{snapshotId}:
+    get:
+      tags: [measurement]
+      operationId: getMeasurementSnapshot
+      summary: 快照详情（各平台状态、模型版本、聚合指标）
+      parameters:
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 快照详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/answers:
+    get:
+      tags: [measurement]
+      operationId: listMeasurementAnswers
+      summary: 按问题集/平台/快照查询回答原文、引用与分析
+      parameters:
+        - name: question_set_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: platform
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: snapshot_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 回答列表（按采集时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeasurementAnswerListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
 components:
   securitySchemes:
     ApiToken:
@@ -407,6 +699,7 @@ components:
         - UNSUPPORTED_CONTENT_TYPE / RESPONSE_TOO_LARGE / TOO_MANY_REDIRECTS
         - PARSE_FAILED / INTERNAL_ERROR / WORKER_LOST
         - VALIDATION_ERROR / AUDIT_NOT_FOUND / BATCH_NOT_FOUND / AUDIT_NOT_RETRYABLE
+        - PLATFORM_NOT_CONFIGURED / QUESTION_SET_NOT_FOUND / SNAPSHOT_NOT_FOUND
         - UNAUTHORIZED / RATE_LIMITED
         - NOT_FOUND / HTTP_ERROR
       enum:
@@ -427,6 +720,9 @@ components:
         - AUDIT_NOT_FOUND
         - BATCH_NOT_FOUND
         - AUDIT_NOT_RETRYABLE
+        - PLATFORM_NOT_CONFIGURED
+        - QUESTION_SET_NOT_FOUND
+        - SNAPSHOT_NOT_FOUND
         - UNAUTHORIZED
         - RATE_LIMITED
         - NOT_FOUND
@@ -1414,3 +1710,738 @@ components:
         max_retries:
           type: integer
       additionalProperties: false
+
+    # ------------------------------------------------------------------
+    # measurement（1.1.0 新增）
+    # ------------------------------------------------------------------
+    MeasurementMode:
+      type: string
+      enum: [local_heuristic, external, manual]
+
+    MeasurementStatus:
+      type: string
+      enum: [queued, running, succeeded, partial, failed]
+
+    MeasurementSource:
+      type: string
+      enum: [platform, manual]
+
+    MeasurementCellStatus:
+      type: string
+      enum: [answered, failed]
+
+    QuestionInput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 1000
+
+    CompetitorInput:
+      type: object
+      required: [brand]
+      properties:
+        brand:
+          type: string
+          minLength: 1
+          maxLength: 200
+        aliases:
+          type: array
+          items:
+            type: string
+        domains:
+          type: array
+          items:
+            type: string
+
+    QuestionSetCreateRequest:
+      type: object
+      required: [name, target_brand, target_domain, questions]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        target_brand:
+          type: string
+          minLength: 1
+          maxLength: 200
+        target_domain:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 目标域名；传 URL 时自动归一化为小写主机名
+        aliases:
+          type: array
+          items:
+            type: string
+        competitors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompetitorInput"
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/QuestionInput"
+
+    QuestionItem:
+      type: object
+      required: [id, position, text]
+      properties:
+        id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 1
+        text:
+          type: string
+
+    QuestionSetSummary:
+      type: object
+      required:
+        [id, name, target_brand, target_domain, aliases, question_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        target_brand:
+          type: string
+        target_domain:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        question_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+
+    QuestionSetDetail:
+      allOf:
+        - $ref: "#/components/schemas/QuestionSetSummary"
+        - type: object
+          required: [description, competitors, questions]
+          properties:
+            description:
+              type: [string, "null"]
+            competitors:
+              type: array
+              items:
+                $ref: "#/components/schemas/CompetitorInput"
+            questions:
+              type: array
+              items:
+                $ref: "#/components/schemas/QuestionItem"
+
+    QuestionSetListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuestionSetSummary"
+        total:
+          type: integer
+          minimum: 0
+
+    PlatformCapability:
+      type: object
+      required: [platform, mode, configured, model, base_url, reason]
+      properties:
+        platform:
+          type: string
+        mode:
+          $ref: "#/components/schemas/MeasurementMode"
+        configured:
+          type: boolean
+        model:
+          type: [string, "null"]
+        base_url:
+          type: string
+        reason:
+          type: [string, "null"]
+
+    PlatformCapabilityList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformCapability"
+
+    MeasurementRunRequest:
+      type: object
+      properties:
+        platforms:
+          type: array
+          description: 缺省取 GEO_MEASUREMENT_PLATFORMS / GEO_PLATFORM
+          items:
+            type: string
+        label:
+          type: [string, "null"]
+          maxLength: 200
+
+    MeasurementError:
+      type: object
+      required: [code, message, retryable, http_status]
+      properties:
+        code:
+          type: string
+          description: |
+            平台错误码：PLATFORM_NOT_CONFIGURED / PLATFORM_TIMEOUT / PLATFORM_NETWORK_ERROR /
+            PLATFORM_HTTP_ERROR / PLATFORM_BAD_JSON / PLATFORM_MALFORMED_RESPONSE /
+            PLATFORM_EMPTY_ANSWER
+        message:
+          type: string
+        retryable:
+          type: boolean
+        http_status:
+          type: [integer, "null"]
+
+    BrandPosition:
+      type: object
+      required: [brand, first_start, mention_count, cited, rank]
+      properties:
+        brand:
+          type: string
+        first_start:
+          type: [integer, "null"]
+        mention_count:
+          type: integer
+          minimum: 0
+        cited:
+          type: boolean
+        rank:
+          type: [integer, "null"]
+          description: 多品牌首次出现次序（1 基）；未提及为 null
+
+    AnswerAnalysis:
+      type: object
+      required:
+        - mentioned
+        - mention_count
+        - domain_mentioned
+        - cited
+        - citation_rank
+        - citations_to_target
+        - first_mention_start
+        - first_mention_ratio
+        - answer_word_count
+        - pwc
+        - visibility_share
+        - brand_rank
+        - brands_mentioned
+        - brand_positions
+      properties:
+        mentioned:
+          type: boolean
+        mention_count:
+          type: integer
+          minimum: 0
+        domain_mentioned:
+          type: boolean
+          description: 答案正文中是否出现目标域名
+        cited:
+          type: boolean
+          description: 引用列表中是否存在指向目标域名的条目
+        citation_rank:
+          type: [integer, "null"]
+        citations_to_target:
+          type: integer
+          minimum: 0
+        first_mention_start:
+          type: [integer, "null"]
+        first_mention_ratio:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        answer_word_count:
+          type: integer
+          minimum: 0
+        pwc:
+          type: number
+          minimum: 0
+          description: README §1 Position-Adjusted Word Count
+        visibility_share:
+          type: number
+          minimum: 0
+          maximum: 1
+        brand_rank:
+          type: [integer, "null"]
+        brands_mentioned:
+          type: integer
+          minimum: 0
+        brand_positions:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrandPosition"
+
+    RequestMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+        content:
+          type: string
+
+    RequestRecord:
+      type: object
+      required: [endpoint, model, temperature, max_tokens, prompt_version, messages]
+      properties:
+        endpoint:
+          type: string
+        model:
+          type: [string, "null"]
+        temperature:
+          type: integer
+        max_tokens:
+          type: integer
+        prompt_version:
+          type: string
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequestMessage"
+
+    MeasurementAnswerItem:
+      type: object
+      required:
+        - id
+        - question_set_id
+        - snapshot_id
+        - run_id
+        - question_id
+        - question
+        - platform
+        - source
+        - model
+        - model_version
+        - answer
+        - citations
+        - http_status
+        - latency_ms
+        - attempts
+        - request
+        - raw_response
+        - analysis
+        - error
+        - captured_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        question_set_id:
+          type: string
+        snapshot_id:
+          type: string
+        run_id:
+          type: string
+        question_id:
+          type: [string, "null"]
+        question:
+          type: string
+        platform:
+          type: string
+        source:
+          $ref: "#/components/schemas/MeasurementSource"
+        model:
+          type: [string, "null"]
+        model_version:
+          type: [string, "null"]
+        answer:
+          type: string
+        citations:
+          type: array
+          items:
+            type: string
+        http_status:
+          type: [integer, "null"]
+        latency_ms:
+          type: integer
+          minimum: 0
+        attempts:
+          type: integer
+          minimum: 0
+        request:
+          oneOf:
+            - $ref: "#/components/schemas/RequestRecord"
+            - type: "null"
+        raw_response:
+          type: [string, "null"]
+        analysis:
+          oneOf:
+            - $ref: "#/components/schemas/AnswerAnalysis"
+            - type: "null"
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/MeasurementError"
+            - type: "null"
+        captured_at:
+          type: string
+          format: date-time
+
+    MeasurementAnswerListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MeasurementAnswerItem"
+        total:
+          type: integer
+          minimum: 0
+
+    RunMetrics:
+      type: object
+      required:
+        - platform
+        - answered
+        - failed
+        - mention_rate
+        - domain_mention_rate
+        - citation_rate
+        - avg_first_mention_ratio
+        - pwc_total
+        - answer_word_total
+        - visibility_score
+        - avg_brand_rank
+        - top1_rate
+      properties:
+        platform:
+          type: string
+        answered:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        mention_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        domain_mention_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        citation_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        avg_first_mention_ratio:
+          type: [number, "null"]
+        pwc_total:
+          type: number
+          minimum: 0
+        answer_word_total:
+          type: integer
+          minimum: 0
+        visibility_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        avg_brand_rank:
+          type: [number, "null"]
+        top1_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    MeasurementRunItem:
+      type: object
+      required:
+        - id
+        - platform
+        - mode
+        - model
+        - model_version
+        - status
+        - answered
+        - failed
+        - metrics
+        - error
+        - started_at
+        - finished_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          type: string
+        mode:
+          $ref: "#/components/schemas/MeasurementMode"
+        model:
+          type: [string, "null"]
+        model_version:
+          type: [string, "null"]
+        status:
+          $ref: "#/components/schemas/MeasurementStatus"
+        answered:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        metrics:
+          oneOf:
+            - $ref: "#/components/schemas/RunMetrics"
+            - type: "null"
+        error:
+          oneOf:
+            - $ref: "#/components/schemas/MeasurementError"
+            - type: "null"
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+
+    SnapshotSummary:
+      type: object
+      required:
+        [id, question_set_id, label, source, status, platforms, created_at, finished_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        question_set_id:
+          type: string
+        label:
+          type: [string, "null"]
+        source:
+          $ref: "#/components/schemas/MeasurementSource"
+        status:
+          $ref: "#/components/schemas/MeasurementStatus"
+        platforms:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+
+    SnapshotDetail:
+      allOf:
+        - $ref: "#/components/schemas/SnapshotSummary"
+        - type: object
+          required: [runs]
+          properties:
+            runs:
+              type: array
+              items:
+                $ref: "#/components/schemas/MeasurementRunItem"
+
+    ManualAnswerInput:
+      type: object
+      required: [question_id, question, answer, citations, model, captured_at]
+      properties:
+        question_id:
+          type: [string, "null"]
+          description: 与 question 二选一；指定时必须属于该问题集
+        question:
+          type: [string, "null"]
+        answer:
+          type: string
+          minLength: 1
+        citations:
+          type: array
+          items:
+            type: string
+        model:
+          type: [string, "null"]
+        captured_at:
+          type: [string, "null"]
+          format: date-time
+
+    ManualAnswersRequest:
+      type: object
+      required: [platform, label, model, answers]
+      properties:
+        platform:
+          type: string
+          minLength: 1
+          maxLength: 32
+        label:
+          type: [string, "null"]
+          maxLength: 200
+        model:
+          type: [string, "null"]
+        answers:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/ManualAnswerInput"
+
+    ReportCell:
+      type: object
+      required:
+        - platform
+        - status
+        - mentioned
+        - domain_mentioned
+        - cited
+        - citation_rank
+        - first_mention_ratio
+        - pwc
+        - visibility_share
+        - brand_rank
+        - error_code
+      properties:
+        platform:
+          type: string
+        status:
+          $ref: "#/components/schemas/MeasurementCellStatus"
+        mentioned:
+          type: [boolean, "null"]
+        domain_mentioned:
+          type: [boolean, "null"]
+        cited:
+          type: [boolean, "null"]
+        citation_rank:
+          type: [integer, "null"]
+        first_mention_ratio:
+          type: [number, "null"]
+        pwc:
+          type: [number, "null"]
+        visibility_share:
+          type: [number, "null"]
+        brand_rank:
+          type: [integer, "null"]
+        error_code:
+          type: [string, "null"]
+
+    ReportRow:
+      type: object
+      required: [question_id, question, cells]
+      properties:
+        question_id:
+          type: string
+        question:
+          type: string
+        cells:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/ReportCell"
+
+    MetricDelta:
+      type: object
+      required: [baseline, current, delta]
+      properties:
+        baseline:
+          type: [number, "null"]
+        current:
+          type: [number, "null"]
+        delta:
+          type: [number, "null"]
+
+    PlatformDelta:
+      type: object
+      required:
+        [mention_rate, citation_rate, visibility_score, avg_first_mention_ratio, avg_brand_rank]
+      properties:
+        mention_rate:
+          $ref: "#/components/schemas/MetricDelta"
+        citation_rate:
+          $ref: "#/components/schemas/MetricDelta"
+        visibility_score:
+          $ref: "#/components/schemas/MetricDelta"
+        avg_first_mention_ratio:
+          $ref: "#/components/schemas/MetricDelta"
+        avg_brand_rank:
+          $ref: "#/components/schemas/MetricDelta"
+
+    QuestionDelta:
+      type: object
+      required:
+        - question_id
+        - question
+        - platform
+        - pwc_baseline
+        - pwc_current
+        - delta_pwc
+        - rank_baseline
+        - rank_current
+      properties:
+        question_id:
+          type: string
+        question:
+          type: string
+        platform:
+          type: string
+        pwc_baseline:
+          type: [number, "null"]
+        pwc_current:
+          type: [number, "null"]
+        delta_pwc:
+          type: [number, "null"]
+        rank_baseline:
+          type: [integer, "null"]
+        rank_current:
+          type: [integer, "null"]
+
+    SnapshotComparison:
+      type: object
+      required: [baseline_snapshot_id, current_snapshot_id, platforms, questions]
+      properties:
+        baseline_snapshot_id:
+          type: string
+        current_snapshot_id:
+          type: string
+        platforms:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/PlatformDelta"
+        questions:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuestionDelta"
+
+    MeasurementReportResponse:
+      type: object
+      required:
+        [question_set_id, current, baseline, platforms, rows, aggregates, comparison]
+      properties:
+        question_set_id:
+          type: string
+        current:
+          $ref: "#/components/schemas/SnapshotSummary"
+        baseline:
+          oneOf:
+            - $ref: "#/components/schemas/SnapshotSummary"
+            - type: "null"
+        platforms:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportRow"
+        aggregates:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunMetrics"
+        comparison:
+          oneOf:
+            - $ref: "#/components/schemas/SnapshotComparison"
+            - type: "null"

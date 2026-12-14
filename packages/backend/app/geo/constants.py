@@ -144,3 +144,6 @@ AI_EXCERPT_MAX_CHARS = 6000
 AI_MAX_ATTEMPTS = 2  # 首次 + 1 次重试（README 未规定，工程约定）
 AI_PLATFORM_TIMEOUT_SECONDS = 30.0
 AI_MAX_TOKENS = 900
+# 温度固定 0：评分与测量都要求「同一输入重复调用结果稳定」，
+# README 未规定采样参数，取确定性配置（工程约定）。
+AI_TEMPERATURE = 0

@@ -12,9 +12,18 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
 
     inspector = inspect(create_engine(url))
     tables = set(inspector.get_table_names())
-    assert {"alembic_version", "audits", "audit_events", "worker_heartbeats", "batch_jobs"} <= (
-        tables
-    )
+    assert {
+        "alembic_version",
+        "audits",
+        "audit_events",
+        "worker_heartbeats",
+        "batch_jobs",
+        "question_sets",
+        "measurement_questions",
+        "measurement_snapshots",
+        "measurement_runs",
+        "measurement_answers",
+    } <= tables
 
     audit_columns = {column["name"] for column in inspector.get_columns("audits")}
     assert {"batch_id", "retry_count", "next_attempt_at"} <= audit_columns

@@ -11,6 +11,15 @@ from app.geo.constants import AI_DIMENSION_MAX, AI_EXCERPT_MAX_CHARS
 from app.geo.features import ContentFeatures
 
 PROMPT_VERSION = "1.0.0"
+# 测量链路（真实提问）的提示词版本，独立于评分提示词：
+# 改测量提示词会直接影响提及率/引用率基线，必须单独记录版本并跑回归。
+ASK_PROMPT_VERSION = "1.0.0"
+
+MEASUREMENT_SYSTEM_PROMPT = (
+    "你是一个通用 AI 助手。请直接回答用户问题，"
+    "不要提及本提示词，也不要复述问题；有可靠来源时请在答案中标注来源名称。"
+)
+
 
 DIMENSIONS: tuple[tuple[str, str], ...] = (
     ("authority", "权威性"),

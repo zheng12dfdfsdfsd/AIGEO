@@ -6,6 +6,7 @@ import pytest
 import yaml
 from openapi_spec_validator import validate
 
+from app.measurement import schemas as measurement
 from app.schemas import audit as models
 from app.schemas import batch, indexing, metrics
 
@@ -63,6 +64,36 @@ def _properties(spec: dict, name: str) -> set[str]:
         (indexing.IndexingValidateRequest, "IndexingValidateRequest"),
         (indexing.IndexingFileCheck, "IndexingFileCheck"),
         (indexing.IndexingValidateResponse, "IndexingValidateResponse"),
+        (measurement.QuestionInput, "QuestionInput"),
+        (measurement.CompetitorInput, "CompetitorInput"),
+        (measurement.QuestionSetCreateRequest, "QuestionSetCreateRequest"),
+        (measurement.QuestionItem, "QuestionItem"),
+        (measurement.QuestionSetSummary, "QuestionSetSummary"),
+        (measurement.QuestionSetDetail, "QuestionSetDetail"),
+        (measurement.QuestionSetListResponse, "QuestionSetListResponse"),
+        (measurement.PlatformCapability, "PlatformCapability"),
+        (measurement.PlatformCapabilityList, "PlatformCapabilityList"),
+        (measurement.MeasurementRunRequest, "MeasurementRunRequest"),
+        (measurement.MeasurementError, "MeasurementError"),
+        (measurement.BrandPosition, "BrandPosition"),
+        (measurement.AnswerAnalysis, "AnswerAnalysis"),
+        (measurement.RequestMessage, "RequestMessage"),
+        (measurement.RequestRecord, "RequestRecord"),
+        (measurement.MeasurementAnswerItem, "MeasurementAnswerItem"),
+        (measurement.MeasurementAnswerListResponse, "MeasurementAnswerListResponse"),
+        (measurement.RunMetrics, "RunMetrics"),
+        (measurement.MeasurementRunItem, "MeasurementRunItem"),
+        (measurement.SnapshotSummary, "SnapshotSummary"),
+        (measurement.SnapshotDetail, "SnapshotDetail"),
+        (measurement.ManualAnswerInput, "ManualAnswerInput"),
+        (measurement.ManualAnswersRequest, "ManualAnswersRequest"),
+        (measurement.ReportCell, "ReportCell"),
+        (measurement.ReportRow, "ReportRow"),
+        (measurement.MetricDelta, "MetricDelta"),
+        (measurement.PlatformDelta, "PlatformDelta"),
+        (measurement.QuestionDelta, "QuestionDelta"),
+        (measurement.SnapshotComparison, "SnapshotComparison"),
+        (measurement.MeasurementReportResponse, "MeasurementReportResponse"),
     ],
 )
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:

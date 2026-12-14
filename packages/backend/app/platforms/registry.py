@@ -112,19 +112,36 @@ def _int_env(env: Mapping[str, str], key: str, default: int) -> int:
     return value if value > 0 else default
 
 
-def platform_from_env(env: Mapping[str, str] | None = None) -> ChatPlatform:
+def platform_config_from_env(
+    name: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    timeout: float | None = None,
+    max_tokens: int | None = None,
+) -> PlatformConfig:
+    """按平台名读取 ``GEO_<NAME>_*`` 配置；用于测量链路指定多个平台。"""
     source = env if env is not None else os.environ
-    name = (source.get("GEO_PLATFORM") or "local").strip().lower()
-    prefix = f"GEO_{name.upper()}"
-    config = PlatformConfig(
-        name=name,
+    normalized = (name or "").strip().lower()
+    prefix = f"GEO_{normalized.upper()}"
+    return PlatformConfig(
+        name=normalized,
         api_key=source.get(f"{prefix}_API_KEY", "").strip(),
         base_url=source.get(f"{prefix}_BASE_URL", "").strip(),
         model=source.get(f"{prefix}_MODEL", "").strip(),
-        timeout=_float_env(source, "GEO_PLATFORM_TIMEOUT_SECONDS", AI_PLATFORM_TIMEOUT_SECONDS),
-        max_tokens=_int_env(source, "GEO_PLATFORM_MAX_TOKENS", AI_MAX_TOKENS),
+        timeout=timeout
+        if timeout is not None
+        else _float_env(source, "GEO_PLATFORM_TIMEOUT_SECONDS", AI_PLATFORM_TIMEOUT_SECONDS),
+        max_tokens=max_tokens
+        if max_tokens is not None
+        else _int_env(source, "GEO_PLATFORM_MAX_TOKENS", AI_MAX_TOKENS),
     )
-    return build_platform(config)
+
+
+def platform_from_env(env: Mapping[str, str] | None = None) -> ChatPlatform:
+    source = env if env is not None else os.environ
+    name = (source.get("GEO_PLATFORM") or "local").strip().lower()
+    return build_platform(platform_config_from_env(name, source))
+
 
 
 def describe(platform: ChatPlatform) -> PlatformRuntime:

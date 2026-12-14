@@ -151,6 +151,110 @@ def _citation_points_to_target(entry: str, target: TargetProfile) -> bool:
     return any(domain.lower() in lowered for domain in target.domains if domain)
 
 
+def citation_points_to_target(entry: str, target: TargetProfile) -> bool:
+    """公开的引用归属判断，供测量模块统计「指向目标的引用条数」。"""
+    return _citation_points_to_target(entry, target)
+
+
+def domain_mentioned_in_text(text: str, domains: tuple[str, ...]) -> bool:
+    """答案正文中是否直接出现目标域名（与「引用 URL 指向目标」分开统计）。"""
+    lowered = (text or "").lower()
+    return any(domain.lower() in lowered for domain in domains if domain)
+
+
+
+def find_mentions(text: str, terms: tuple[str, ...]) -> tuple[MentionHit, ...]:
+    """返回术语在答案中的全部命中（按字符位置升序）。
+
+    归因粒度与 ``_measure_answer`` 一致：命中必须落在同一句子区间内，
+    跨句的偶然共现不计入；同一术语的多次出现分别计数。
+    """
+    if not text or not terms:
+        return ()
+    lowered = text.lower()
+    hits: list[MentionHit] = []
+    for index, (start, end, sentence) in enumerate(sentence_spans(text)):
+        snippet = normalize_whitespace(sentence)[:80]
+        for term in terms:
+            needle = term.strip().lower()
+            if not needle:
+                continue
+            cursor = lowered.find(needle)
+            while cursor != -1:
+                if start <= cursor < end:
+                    hits.append(
+                        MentionHit(
+                            term=term,
+                            start=cursor,
+                            end=cursor + len(term),
+                            sentence_index=index,
+                            snippet=snippet,
+                        )
+                    )
+                cursor = lowered.find(needle, cursor + len(needle))
+    hits.sort(key=lambda item: (item.start, item.term))
+    return tuple(hits)
+
+
+@dataclass(frozen=True)
+class BrandPosition:
+    """一个品牌在同一条回答中的出现次序。
+
+    ``rank`` 只在「至少被提及一次」时非空：按首次出现位置升序排名（1 基），
+    位置相同再按提及次数降序，最后按品牌名稳定排序。
+    """
+
+    brand: str
+    first_start: int | None
+    mention_count: int
+    cited: bool
+    rank: int | None
+
+    def to_dict(self) -> dict:
+        return {
+            "brand": self.brand,
+            "first_start": self.first_start,
+            "mention_count": self.mention_count,
+            "cited": self.cited,
+            "rank": self.rank,
+        }
+
+
+def rank_brands(
+    answer: AnswerInput,
+    brands: tuple[TargetProfile, ...] | list[TargetProfile],
+) -> tuple[BrandPosition, ...]:
+    """按首次出现位置给多个品牌排序，返回与入参同序的位置信息。"""
+    text = answer.answer or ""
+    citations = tuple(answer.citations or ())
+    measured: list[tuple[TargetProfile, tuple[MentionHit, ...], bool]] = []
+    for brand in brands:
+        mentions = find_mentions(text, brand.terms)
+        cited = any(_citation_points_to_target(entry, brand) for entry in citations)
+        measured.append((brand, mentions, cited))
+
+    mentioned = [
+        (brand.name, mentions[0].start, len(mentions))
+        for brand, mentions, _ in measured
+        if mentions
+    ]
+    mentioned.sort(key=lambda item: (item[1], -item[2], item[0]))
+    rank_by_name = {name: index for index, (name, _, _) in enumerate(mentioned, start=1)}
+
+    positions: list[BrandPosition] = []
+    for brand, mentions, cited in measured:
+        positions.append(
+            BrandPosition(
+                brand=brand.name,
+                first_start=mentions[0].start if mentions else None,
+                mention_count=len(mentions),
+                cited=cited,
+                rank=rank_by_name.get(brand.name),
+            )
+        )
+    return tuple(positions)
+
+
 def _collect_citations(entries: tuple[str, ...], target: TargetProfile) -> tuple[CitationHit, ...]:
     return tuple(
         CitationHit(
@@ -181,34 +285,16 @@ def _measure_answer(answer: AnswerInput, target: TargetProfile) -> QuestionVisib
     citations = _collect_citations(tuple(answer.citations or ()), target)
     target_ranks = _target_citation_ranks(citations)
 
-    mentions: list[MentionHit] = []
+    mentions = list(find_mentions(text, target.terms))
+    mention_sentences = {item.sentence_index for item in mentions}
+    first_mention_start = mentions[0].start if mentions else None
+
     attributed_words = 0
     pwc_value = 0.0
-    first_mention_start: int | None = None
     length = max(1, len(text))
-    lowered = text.lower()
 
-    for index, (start, end, sentence) in enumerate(sentence_spans(text)):
-        sentence_hit = False
-        for term in target.terms:
-            needle = term.lower()
-            cursor = lowered.find(needle)
-            while cursor != -1:
-                if start <= cursor < end:
-                    mentions.append(
-                        MentionHit(
-                            term=term,
-                            start=cursor,
-                            end=cursor + len(term),
-                            sentence_index=index,
-                            snippet=normalize_whitespace(sentence)[:80],
-                        )
-                    )
-                    sentence_hit = True
-                    if first_mention_start is None or cursor < first_mention_start:
-                        first_mention_start = cursor
-                cursor = lowered.find(needle, cursor + len(needle))
-
+    for index, (start, _end, sentence) in enumerate(sentence_spans(text)):
+        sentence_hit = index in mention_sentences
         if not sentence_hit and target_ranks:
             sentence_hit = bool(_marker_ranks(sentence) & target_ranks)
 
@@ -226,7 +312,6 @@ def _measure_answer(answer: AnswerInput, target: TargetProfile) -> QuestionVisib
     )
     share = round(pwc_value / total_words, 4) if total_words else 0.0
 
-    mentions.sort(key=lambda item: (item.start, item.term))
     return QuestionVisibility(
         question=answer.question,
         answer_word_count=total_words,

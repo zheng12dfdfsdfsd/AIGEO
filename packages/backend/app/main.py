@@ -14,6 +14,7 @@ from app.api.routes import audits, batches, indexing, metrics, system
 from app.api.security import ApiSecurityMiddleware
 from app.config import Settings, get_settings
 from app.db.session import init_db
+from app.measurement import router as measurement_router
 
 
 def _configure_logging(level: str) -> None:
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(batches.router, prefix=settings.api_prefix)
     app.include_router(metrics.router, prefix=settings.api_prefix)
     app.include_router(indexing.router, prefix=settings.api_prefix)
+    app.include_router(measurement_router.router, prefix=settings.api_prefix)
     return app
 
 
