@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from app.config import get_settings
 from app.db import models  # noqa: F401  确保模型注册到元数据
 from app.db.base import Base
 from app.db.session import prepare_sqlite_dir
+from app.measurement import models as measurement_models  # noqa: F401  测量表注册到元数据
 
 config = context.config
 
