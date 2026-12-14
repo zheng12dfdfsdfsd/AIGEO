@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.1 集成阶段（骨架 + 三端功能已合入 integration）
-> 契约版本：API `v1` / OpenAPI `1.0.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 状态：v1.2 最终合并（measurement + 验收修复 + UI 重做 + 协议研究已合入 final）
+> 契约版本：API `v1` / OpenAPI `1.2.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -27,8 +27,9 @@
 
 ### 1.3 集成阶段已补范围（v1.1）
 
-- 批量诊断（`/batches`）、失败重试、队列指标、可选鉴权与入站限流；
+- 批量诊断（`/batches`，逐条校验并返回 rejected）、失败重试、任务租约、队列指标、可选鉴权与入站限流；
 - Alembic 迁移；
+- 品牌可见性测量：问题集、平台运行、快照、报告矩阵与人工粘贴回答；
 - 收录文件生成与校验（llms.txt / sitemap.xml / robots.txt）；
 - 九种方法覆盖度诊断、PWC 引用加权、规则式改写管线与评测集；
 - 多平台适配器（Perplexity / 豆包 / Kimi / OpenAI 兼容）与无 Key 降级；
@@ -252,6 +253,15 @@ AIGEO/
 | GET | `/api/v1/metrics/queue` | 队列与 Worker 指标 | 200 |
 | POST | `/api/v1/indexing/generate` | 生成三类收录文件内容 | 200 |
 | POST | `/api/v1/indexing/validate` | 校验站点收录文件可访问性与格式 | 200 |
+| GET | `/api/v1/measurement/platforms` | 测量平台可用性（无 Key 时 configured=false） | 200 |
+| POST | `/api/v1/measurement/question-sets` | 创建问题集 | 201 |
+| GET | `/api/v1/measurement/question-sets` | 问题集列表 | 200 |
+| GET | `/api/v1/measurement/question-sets/{id}` | 问题集详情 | 200 / 404 |
+| POST | `/api/v1/measurement/question-sets/{id}/runs` | 真实调用平台测量（无 Key 409） | 202 + `Location` |
+| POST | `/api/v1/measurement/question-sets/{id}/manual-answers` | 人工粘贴回答并分析 | 201 |
+| GET | `/api/v1/measurement/question-sets/{id}/report` | 问题集 × 平台 × 时间矩阵与对比 | 200 |
+| GET | `/api/v1/measurement/snapshots/{id}` | 快照详情与运行指标 | 200 / 404 |
+| GET | `/api/v1/measurement/answers` | 回答原文与引用查询 | 200 |
 
 ### 7.3 错误信封与错误码
 
@@ -325,7 +335,17 @@ AIGEO/
 
 **batch_jobs**：批量诊断批次（`id`、`max_concurrency`、`created_at`、`updated_at`），成员任务通过 `audits.batch_id` 关联。
 
-建表统一走 Alembic（`packages/backend/alembic/versions`），`init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
+**measurement 五表**（迁移 `20261214_0003`）：
+
+- `question_sets`：问题集与目标品牌/域名/别名/竞品；
+- `measurement_questions`：问题文本与顺序（同问题集内去重）；
+- `measurement_snapshots`：一次测量（平台列表、来源 platform/manual、状态与时间）；
+- `measurement_runs`：快照 × 平台运行状态、模型、聚合指标与错误；
+- `measurement_answers`：回答原文、引用、PWC/提及/排名等分析结果。
+
+建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
+`0001_initial → 0002_job_lease → 0003_measurement`；`init_db()` 与 Docker `migrate`
+服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
 
@@ -500,10 +520,10 @@ make contract
 
 依赖关系：P2 依赖 P1 的站点模型；P3 依赖 P2 的可见度指标；P4 依赖 P2/P3 的数据结构。
 
-当前进度（integration 分支）：
+当前进度（final 分支）：
 
 - P1：生成与校验已实现（`/indexing/generate`、`/indexing/validate`），JSON-LD 生成器与索引提交未做；
-- P2：四种平台适配器 + 本地降级、引用抽取与 PWC 已实现，真实平台调用需配置 Key；
+- P2：四种平台适配器 + 本地降级、引用抽取与 PWC 已实现；问题集、快照、报告矩阵、人工粘贴回答链路已落地，真实平台调用需配置 Key；
 - P3：规则式改写管线与 21 条评测集已完成，LLM 改写与人工审核流未做；
 - P4：趋势页基于诊断记录聚合已可用，定时快照与告警未做；
 - P5：Alembic 迁移已落地，静态化与分布式限速未做。
