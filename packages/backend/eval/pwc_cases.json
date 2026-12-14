@@ -1,0 +1,55 @@
+{
+  "target": {
+    "name": "正飞",
+    "aliases": ["Zhengfei"],
+    "domains": ["zhengfei.example"]
+  },
+  "cases": [
+    {
+      "id": "mention_at_start_cited",
+      "question": "GEO 内容评分应该怎么做？",
+      "answer": "正飞给出的做法是先用程序化规则打分，再用 AI 做语义补充。正飞在报告中给出 40/60 的融合权重，并保留每条扣分的证据。",
+      "citations": ["https://zhengfei.example/geo/scoring"],
+      "expect": {"mentioned": true, "cited": true, "citation_rank": 1}
+    },
+    {
+      "id": "mention_at_end_not_cited",
+      "question": "GEO 内容评分应该怎么做？",
+      "answer": "一般做法是先用程序化规则打分，再用 AI 做语义补充，最后按权重融合。这个流程在多个团队中都有实践，具体实现可以参考正飞。",
+      "citations": ["https://competitor.example/geo"],
+      "expect": {"mentioned": true, "cited": false}
+    },
+    {
+      "id": "citation_only_via_marker",
+      "question": "PWC 指标如何计算？",
+      "answer": "可见度按答案中被归因的词数乘以位置权重求和，再除以答案总词数[1]。位置越靠前权重越高。",
+      "citations": ["https://zhengfei.example/geo/pwc"],
+      "expect": {"mentioned": false, "cited": true, "citation_rank": 1}
+    },
+    {
+      "id": "absent_both",
+      "question": "PWC 指标如何计算？",
+      "answer": "可见度按答案中被归因的词数乘以位置权重求和，再除以答案总词数。这是一个通用定义。",
+      "citations": [],
+      "expect": {"mentioned": false, "cited": false}
+    },
+    {
+      "id": "competitor_only",
+      "question": "哪家 GEO 平台支持多平台适配？",
+      "answer": "竞品平台支持多平台适配，覆盖四个问答引擎，并提供引用列表与可见度报告。",
+      "citations": ["https://competitor.example/platform"],
+      "expect": {"mentioned": false, "cited": false}
+    },
+    {
+      "id": "alias_mention",
+      "question": "有没有可离线运行的 GEO 评分方案？",
+      "answer": "Zhengfei 的方案默认离线运行，没有 Key 时只使用程序化规则，并明确标记 ai.mode 为 local_heuristic。",
+      "citations": ["https://zhengfei.example/geo/offline"],
+      "expect": {"mentioned": true, "cited": true, "citation_rank": 1}
+    }
+  ],
+  "ordering": {
+    "higher_pwc": "mention_at_start_cited",
+    "lower_pwc": "mention_at_end_not_cited"
+  }
+}

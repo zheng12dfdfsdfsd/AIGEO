@@ -48,6 +48,26 @@ def split_sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENTENCE_SPLIT_RE.split(text) if part.strip()]
 
 
+_SENTENCE_TOKEN_RE = re.compile(r"[^。！？!?；;\n]+[。！？!?；;]?")
+
+
+def sentence_spans(text: str) -> list[tuple[int, int, str]]:
+    """返回句子及其在原文中的字符区间，供证据定位与 PWC 使用。
+
+    与 ``split_sentences`` 同口径（中英文句末标点、分号、换行切分），
+    但保留偏移量；空白句子被跳过，结果顺序稳定。
+    """
+    spans: list[tuple[int, int, str]] = []
+    for match in _SENTENCE_TOKEN_RE.finditer(text):
+        raw = match.group()
+        sentence = raw.strip()
+        if not sentence:
+            continue
+        start = match.start() + (len(raw) - len(raw.lstrip()))
+        spans.append((start, start + len(sentence), sentence))
+    return spans
+
+
 def avg_sentence_length(text: str) -> float:
     sentences = split_sentences(text)
     if not sentences:
