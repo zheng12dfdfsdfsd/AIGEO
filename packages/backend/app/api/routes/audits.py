@@ -78,3 +78,41 @@ def get_audit_detail(audit_id: str) -> AuditDetail:
             raise ApiError(404, "AUDIT_NOT_FOUND", "诊断任务不存在")
         events = get_events(session, audit_id)
         return serialize_detail(audit, events)
+
+
+@router.post(
+    "/{audit_id}/retry",
+    status_code=202,
+    response_model=AuditSummary,
+    summary="手动重试失败任务",
+)
+def retry_audit(audit_id: str, response: Response) -> AuditSummary:
+    with session_scope() as session:
+        audit = get_audit(session, audit_id)
+        if audit is None:
+            raise ApiError(404, "AUDIT_NOT_FOUND", "诊断任务不存在")
+        if audit.status != "failed":
+            raise ApiError(409, "AUDIT_NOT_RETRYABLE", "只有失败的任务可以手动重试")
+
+        audit.status = "queued"
+        audit.stage = "queued"
+        audit.attempts = 0
+        audit.retry_count += 1
+        audit.error_code = None
+        audit.error_message = None
+        audit.next_attempt_at = None
+        audit.locked_by = None
+        audit.locked_at = None
+        audit.finished_at = None
+        add_event(
+            session,
+            audit,
+            stage="queued",
+            status="queued",
+            message="手动重试，任务已重新排队",
+        )
+        session.flush()
+        summary = serialize_summary(audit)
+
+    response.headers["Location"] = f"/api/v1/audits/{audit_id}"
+    return summary

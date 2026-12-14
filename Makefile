@@ -3,7 +3,7 @@ VENV := .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 
-.PHONY: help install dev api worker frontend test lint contract frontend-build up down logs clean
+.PHONY: help install dev api worker frontend test lint contract frontend-build migrate up down logs clean
 
 help:
 	@echo "AIGEO 常用命令："
@@ -12,6 +12,7 @@ help:
 	@echo "  make test            运行后端测试(含契约一致性)"
 	@echo "  make lint            ruff 检查"
 	@echo "  make contract        校验 contracts/openapi.yaml"
+	@echo "  make migrate         迁移数据库到最新结构(Alembic)"
 	@echo "  make frontend-build  前端类型检查与生产构建"
 	@echo "  make up              docker compose 一键起全栈(前端 8080)"
 	@echo "  make down            停止并移除容器"
@@ -42,6 +43,9 @@ lint:
 
 contract:
 	$(PY) scripts/validate_contract.py
+
+migrate:
+	cd packages/backend && ../../$(PY) -m app.db.init
 
 frontend-build:
 	npm --prefix packages/frontend run build

@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event
-from app.db.models import Audit, WorkerHeartbeat
+from app.db.models import Audit, BatchJob, WorkerHeartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -18,41 +18,73 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _claimable_batch_ids(session: Session, candidates: list[Audit]) -> set[str]:
+    """返回仍有并发配额（或已不存在批次记录）的批量任务 ID。"""
+    batch_ids = {item.batch_id for item in candidates if item.batch_id}
+    if not batch_ids:
+        return set()
+    limits = dict(
+        session.execute(
+            select(BatchJob.id, BatchJob.max_concurrency).where(BatchJob.id.in_(batch_ids))
+        ).all()
+    )
+    running = dict(
+        session.execute(
+            select(Audit.batch_id, func.count())
+            .where(Audit.status == "running", Audit.batch_id.in_(batch_ids))
+            .group_by(Audit.batch_id)
+        ).all()
+    )
+    return {
+        batch_id
+        for batch_id in batch_ids
+        if batch_id not in limits or running.get(batch_id, 0) < limits[batch_id]
+    }
+
+
 def claim_next(session: Session, worker_id: str) -> str | None:
-    """原子抢占一个待执行任务。SQLite 与 PostgreSQL 均可工作。"""
+    """原子抢占一个待执行任务。批量任务按批次并发上限过滤。"""
     now = _now()
-    candidate = session.scalars(
-        select(Audit)
-        .where(
-            Audit.status == "queued",
-            or_(Audit.next_attempt_at.is_(None), Audit.next_attempt_at <= now),
-        )
-        .order_by(Audit.created_at)
-        .limit(1)
-    ).first()
-    if candidate is None:
+    candidates = list(
+        session.scalars(
+            select(Audit)
+            .where(
+                Audit.status == "queued",
+                or_(Audit.next_attempt_at.is_(None), Audit.next_attempt_at <= now),
+            )
+            .order_by(Audit.created_at)
+            .limit(50)
+        ).all()
+    )
+    if not candidates:
         return None
 
-    result = session.execute(
-        update(Audit)
-        .where(Audit.id == candidate.id, Audit.status == "queued")
-        .values(
-            status="running",
-            stage="crawl",
-            locked_by=worker_id,
-            locked_at=now,
-            started_at=candidate.started_at or now,
-            attempts=candidate.attempts + 1,
-            next_attempt_at=None,
+    claimable = _claimable_batch_ids(session, candidates)
+    for candidate in candidates:
+        if candidate.batch_id and candidate.batch_id not in claimable:
+            continue
+
+        result = session.execute(
+            update(Audit)
+            .where(Audit.id == candidate.id, Audit.status == "queued")
+            .values(
+                status="running",
+                stage="crawl",
+                locked_by=worker_id,
+                locked_at=now,
+                started_at=candidate.started_at or now,
+                attempts=candidate.attempts + 1,
+                next_attempt_at=None,
+            )
         )
-    )
-    if result.rowcount != 1:
-        session.rollback()
-        return None
-    audit = session.get(Audit, candidate.id)
-    add_event(session, audit, stage="crawl", status="running", message="任务开始执行")
-    session.commit()
-    return candidate.id
+        if result.rowcount != 1:
+            session.rollback()
+            return None
+        audit = session.get(Audit, candidate.id)
+        add_event(session, audit, stage="crawl", status="running", message="任务开始执行")
+        session.commit()
+        return candidate.id
+    return None
 
 
 def recover_stale_jobs(
@@ -73,6 +105,7 @@ def recover_stale_jobs(
             audit.next_attempt_at = now
             audit.locked_by = None
             audit.locked_at = None
+            audit.retry_count += 1
             message = f"检测到执行超时（attempt {audit.attempts}），已重新排队"
         else:
             audit.status = "failed"

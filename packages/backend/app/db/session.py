@@ -19,7 +19,7 @@ _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
 
 
-def _prepare_sqlite_dir(database_url: str) -> None:
+def prepare_sqlite_dir(database_url: str) -> None:
     prefix = "sqlite:///"
     if not database_url.startswith(prefix):
         return
@@ -33,7 +33,7 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         settings = get_settings()
-        _prepare_sqlite_dir(settings.database_url)
+        prepare_sqlite_dir(settings.database_url)
         connect_args = {"check_same_thread": False} if settings.is_sqlite else {}
         _engine = create_engine(
             settings.database_url,
@@ -76,15 +76,16 @@ def reset_engine_for_tests(database_url: str) -> None:
     import os
 
     os.environ["DATABASE_URL"] = database_url
-    _prepare_sqlite_dir(database_url)
+    prepare_sqlite_dir(database_url)
     get_settings()
 
 
 def init_db() -> None:
-    """建表（幂等）。骨架阶段用 create_all，后续阶段引入迁移。"""
-    from app.db import models  # noqa: F401  确保模型注册到元数据
-    from app.db.base import Base
+    """建到最新结构：统一走 Alembic 迁移，空库与已迁移库均可重复执行。"""
+    from app.db.migrations import upgrade_to_head
 
-    engine = get_engine()
-    Base.metadata.create_all(bind=engine)
-    logger.info("数据库初始化完成：%s", engine.url.render_as_string(hide_password=True))
+    upgrade_to_head()
+    logger.info(
+        "数据库迁移完成：%s",
+        get_engine().url.render_as_string(hide_password=True),
+    )

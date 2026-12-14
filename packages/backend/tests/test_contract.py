@@ -7,6 +7,7 @@ import yaml
 from openapi_spec_validator import validate
 
 from app.schemas import audit as models
+from app.schemas import batch, indexing, metrics
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
 
@@ -51,6 +52,17 @@ def _properties(spec: dict, name: str) -> set[str]:
         (models.AuditListResponse, "AuditListResponse"),
         (models.CreateAuditRequest, "CreateAuditRequest"),
         (models.ErrorResponse, "ErrorResponse"),
+        (batch.BatchCreateRequest, "BatchCreateRequest"),
+        (batch.BatchSummary, "BatchSummary"),
+        (batch.BatchDetail, "BatchDetail"),
+        (metrics.QueueMetricsResponse, "QueueMetricsResponse"),
+        (indexing.IndexingPage, "IndexingPage"),
+        (indexing.IndexingGenerateRequest, "IndexingGenerateRequest"),
+        (indexing.IndexingArtifact, "IndexingArtifact"),
+        (indexing.IndexingGenerateResponse, "IndexingGenerateResponse"),
+        (indexing.IndexingValidateRequest, "IndexingValidateRequest"),
+        (indexing.IndexingFileCheck, "IndexingFileCheck"),
+        (indexing.IndexingValidateResponse, "IndexingValidateResponse"),
     ],
 )
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:

@@ -274,6 +274,7 @@ class AuditPipeline:
                 audit.status = "queued"
                 audit.stage = "queued"
                 audit.next_attempt_at = _now() + timedelta(seconds=delay)
+                audit.retry_count += 1
                 add_event(
                     session,
                     audit,

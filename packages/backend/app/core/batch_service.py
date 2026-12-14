@@ -1,0 +1,108 @@
+"""批量诊断：入队、进度派生与契约序列化。"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.audit_service import add_event, as_utc, serialize_summary
+from app.core.urls import normalize_url
+from app.db.models import Audit, BatchJob
+from app.schemas.batch import BatchDetail, BatchSummary
+
+
+def create_batch(session: Session, urls: list[str], max_concurrency: int) -> BatchJob:
+    """同批次内按规范化 URL 去重；任一 URL 非法时整体失败（事务回滚）。"""
+    unique: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in urls:
+        normalized = normalize_url(raw).url
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        unique.append((raw.strip(), normalized))
+
+    batch = BatchJob(id=str(uuid.uuid4()), max_concurrency=max_concurrency)
+    session.add(batch)
+    session.flush()
+
+    for raw, normalized in unique:
+        audit = Audit(
+            id=str(uuid.uuid4()),
+            url=raw,
+            normalized_url=normalized,
+            status="queued",
+            stage="queued",
+            batch_id=batch.id,
+        )
+        session.add(audit)
+        add_event(session, audit, stage="queued", status="queued", message="批量任务已入队")
+    session.flush()
+    return batch
+
+
+def get_batch(session: Session, batch_id: str) -> BatchJob | None:
+    return session.get(BatchJob, batch_id)
+
+
+def _status_counts(session: Session, batch_id: str) -> dict[str, int]:
+    rows = session.execute(
+        select(Audit.status, func.count())
+        .where(Audit.batch_id == batch_id)
+        .group_by(Audit.status)
+    ).all()
+    return {status: int(count) for status, count in rows}
+
+
+def _derive_status(counts: dict[str, int], total: int) -> str:
+    succeeded = counts.get("succeeded", 0)
+    failed = counts.get("failed", 0)
+    completed = succeeded + failed
+    if total and completed >= total:
+        if failed == 0:
+            return "succeeded"
+        return "failed" if succeeded == 0 else "partial"
+    if counts.get("running", 0) > 0 or completed > 0:
+        return "running"
+    return "queued"
+
+
+def serialize_batch_summary(session: Session, batch: BatchJob) -> BatchSummary:
+    counts = _status_counts(session, batch.id)
+    total = sum(counts.values())
+    succeeded = counts.get("succeeded", 0)
+    failed = counts.get("failed", 0)
+    completed = succeeded + failed
+    finished_at = None
+    if total and completed >= total:
+        finished_at = session.scalar(
+            select(func.max(Audit.finished_at)).where(Audit.batch_id == batch.id)
+        )
+    return BatchSummary(
+        id=batch.id,
+        status=_derive_status(counts, total),
+        total=total,
+        queued=counts.get("queued", 0),
+        running=counts.get("running", 0),
+        succeeded=succeeded,
+        failed=failed,
+        completed=completed,
+        max_concurrency=batch.max_concurrency,
+        created_at=as_utc(batch.created_at),
+        finished_at=as_utc(finished_at),
+    )
+
+
+def serialize_batch_detail(session: Session, batch: BatchJob) -> BatchDetail:
+    summary = serialize_batch_summary(session, batch)
+    items = session.scalars(
+        select(Audit)
+        .where(Audit.batch_id == batch.id)
+        .order_by(Audit.created_at, Audit.url)
+    ).all()
+    return BatchDetail(
+        **summary.model_dump(),
+        items=[serialize_summary(item) for item in items],
+    )

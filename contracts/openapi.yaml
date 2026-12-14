@@ -13,6 +13,8 @@ info:
       可重试错误会回到 queued（attempts 递增）。
     - 评分口径以 README §5.3 程序化规则为准；有 AI 评分时按 README §5.5 以 40%/60% 融合，
       无 AI 时程序化评分权重为 100%（降级模式）。
+    - 鉴权为可选的 API Token（Authorization: Bearer 或 X-API-Token）；启用时返回 401，
+      健康探针始终公开。入站限流启用时返回 429 与 Retry-After。
     - 本文件是前后端与算法并行开发的唯一契约，字段只增不改；破坏性变更必须升级 /api/v2。
 servers:
   - url: http://localhost:8000
@@ -20,11 +22,20 @@ servers:
   - url: http://localhost:8080
     description: Docker Compose 前端反向代理
 
+security:
+  - ApiToken: []
+
 tags:
   - name: system
     description: 健康检查与运行模式
   - name: audits
     description: URL 诊断任务
+  - name: batches
+    description: 批量诊断任务
+  - name: metrics
+    description: 队列与任务指标
+  - name: indexing
+    description: 收录文件生成与校验
 
 paths:
   /api/v1/health/live:
@@ -32,6 +43,7 @@ paths:
       tags: [system]
       operationId: getLiveness
       summary: 存活探针（不依赖数据库）
+      security: []
       responses:
         "200":
           description: 进程存活
@@ -45,6 +57,7 @@ paths:
       tags: [system]
       operationId: getHealth
       summary: 就绪探针（数据库与 Worker 心跳）
+      security: []
       responses:
         "200":
           description: 服务可用；worker 心跳缺失时为 degraded
@@ -71,6 +84,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CapabilitiesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/audits:
     post:
@@ -97,6 +114,10 @@ paths:
                 $ref: "#/components/schemas/AuditSummary"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
     get:
@@ -119,6 +140,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/audits/{auditId}:
     get:
@@ -139,13 +164,205 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/audits/{auditId}/retry:
+    post:
+      tags: [audits]
+      operationId: retryAudit
+      summary: 手动重试失败任务
+      parameters:
+        - name: auditId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: 任务已重新排队
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 任务详情地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/batches:
+    post:
+      tags: [batches]
+      operationId: createBatch
+      summary: 创建批量诊断任务（同批次按规范化 URL 去重，并发受控）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchCreateRequest"
+      responses:
+        "202":
+          description: 批量任务已入队
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 批量任务详情地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/batches/{batchId}:
+    get:
+      tags: [batches]
+      operationId: getBatch
+      summary: 批量任务进度与成员任务
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 批量任务进度
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/metrics/queue:
+    get:
+      tags: [metrics]
+      operationId: getQueueMetrics
+      summary: 队列与任务指标（排队、运行、失败、重试次数）
+      responses:
+        "200":
+          description: 指标快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueMetricsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/generate:
+    post:
+      tags: [indexing]
+      operationId: generateIndexingFiles
+      summary: 生成 llms.txt、sitemap.xml 与 robots.txt 建议内容
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexingGenerateRequest"
+      responses:
+        "200":
+          description: 生成结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingGenerateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/validate:
+    post:
+      tags: [indexing]
+      operationId: validateIndexingFiles
+      summary: 校验站点收录文件是否可访问、格式是否合法
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexingValidateRequest"
+      responses:
+        "200":
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingValidateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
 components:
+  securitySchemes:
+    ApiToken:
+      type: http
+      scheme: bearer
+      description: |
+        可选的 API Token 鉴权。服务端启用鉴权时，请求需携带
+        `Authorization: Bearer <token>` 或 `X-API-Token: <token>`。
+        健康探针 /api/v1/health 与 /api/v1/health/live 始终公开。
+
   responses:
     NotFound:
       description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: 缺少或无效的 API Token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: 触发入站限流
+      headers:
+        Retry-After:
+          schema:
+            type: string
+          description: 建议等待秒数
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: 当前任务状态不允许该操作
       content:
         application/json:
           schema:
@@ -189,7 +406,9 @@ components:
         - DNS_ERROR / FETCH_TIMEOUT / FETCH_ERROR / FETCH_HTTP_ERROR
         - UNSUPPORTED_CONTENT_TYPE / RESPONSE_TOO_LARGE / TOO_MANY_REDIRECTS
         - PARSE_FAILED / INTERNAL_ERROR / WORKER_LOST
-        - VALIDATION_ERROR / AUDIT_NOT_FOUND / NOT_FOUND / HTTP_ERROR
+        - VALIDATION_ERROR / AUDIT_NOT_FOUND / BATCH_NOT_FOUND / AUDIT_NOT_RETRYABLE
+        - UNAUTHORIZED / RATE_LIMITED
+        - NOT_FOUND / HTTP_ERROR
       enum:
         - INVALID_URL
         - BLOCKED_ADDRESS
@@ -206,6 +425,10 @@ components:
         - WORKER_LOST
         - VALIDATION_ERROR
         - AUDIT_NOT_FOUND
+        - BATCH_NOT_FOUND
+        - AUDIT_NOT_RETRYABLE
+        - UNAUTHORIZED
+        - RATE_LIMITED
         - NOT_FOUND
         - HTTP_ERROR
 
@@ -757,6 +980,251 @@ components:
         total:
           type: integer
           minimum: 0
+
+    BatchStatus:
+      type: string
+      enum: [queued, running, succeeded, failed, partial]
+
+    BatchCreateRequest:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 2048
+        max_concurrency:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 2
+
+    BatchSummary:
+      type: object
+      required:
+        - id
+        - status
+        - total
+        - queued
+        - running
+        - succeeded
+        - failed
+        - completed
+        - max_concurrency
+        - created_at
+        - finished_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/BatchStatus"
+        total:
+          type: integer
+          minimum: 0
+        queued:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        succeeded:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        completed:
+          type: integer
+          minimum: 0
+        max_concurrency:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+
+    BatchDetail:
+      allOf:
+        - $ref: "#/components/schemas/BatchSummary"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/AuditSummary"
+
+    QueueMetricsResponse:
+      type: object
+      required:
+        - queued
+        - running
+        - succeeded
+        - failed
+        - total
+        - retry_count
+        - batches_active
+        - oldest_queued_at
+        - generated_at
+      properties:
+        queued:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        succeeded:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+        retry_count:
+          type: integer
+          minimum: 0
+        batches_active:
+          type: integer
+          minimum: 0
+        oldest_queued_at:
+          type: [string, "null"]
+          format: date-time
+        generated_at:
+          type: string
+          format: date-time
+
+    IndexingFileKind:
+      type: string
+      enum: [llms_txt, sitemap_xml, robots_txt]
+
+    IndexingPage:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        title:
+          type: string
+        description:
+          type: string
+
+    IndexingGenerateRequest:
+      type: object
+      required: [site_url]
+      properties:
+        site_url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: 站点地址；未写协议时默认补 https
+        site_name:
+          type: string
+        summary:
+          type: string
+        pages:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingPage"
+        disallow_paths:
+          type: array
+          items:
+            type: string
+
+    IndexingArtifact:
+      type: object
+      required: [kind, filename, content_type, content]
+      properties:
+        kind:
+          $ref: "#/components/schemas/IndexingFileKind"
+        filename:
+          type: string
+        content_type:
+          type: string
+        content:
+          type: string
+
+    IndexingGenerateResponse:
+      type: object
+      required: [site_url, artifacts]
+      properties:
+        site_url:
+          type: string
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingArtifact"
+
+    IndexingValidateRequest:
+      type: object
+      required: [site_url]
+      properties:
+        site_url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingFileKind"
+          default: [llms_txt, sitemap_xml, robots_txt]
+
+    IndexingFileCheck:
+      type: object
+      required:
+        - kind
+        - url
+        - accessible
+        - status_code
+        - content_type
+        - valid
+        - issues
+        - error_code
+        - checked_at
+      properties:
+        kind:
+          $ref: "#/components/schemas/IndexingFileKind"
+        url:
+          type: string
+        accessible:
+          type: boolean
+        status_code:
+          type: [integer, "null"]
+        content_type:
+          type: [string, "null"]
+        valid:
+          type: boolean
+        issues:
+          type: array
+          items:
+            type: string
+        error_code:
+          type: [string, "null"]
+        checked_at:
+          type: string
+          format: date-time
+
+    IndexingValidateResponse:
+      type: object
+      required: [site_url, results]
+      properties:
+        site_url:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingFileCheck"
 
     DatabaseCheck:
       type: object

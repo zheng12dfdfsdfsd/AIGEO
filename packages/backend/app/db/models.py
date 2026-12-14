@@ -36,9 +36,13 @@ class Audit(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    batch_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("batch_jobs.id", ondelete="SET NULL"), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -57,6 +61,22 @@ class Audit(Base):
         Index("ix_audits_status_next_attempt", "status", "next_attempt_at"),
         Index("ix_audits_created_at", "created_at"),
         Index("ix_audits_normalized_url", "normalized_url"),
+        Index("ix_audits_batch_id", "batch_id"),
+    )
+
+
+class BatchJob(Base):
+    """一次批量诊断：URL 集合共享一个并发上限，进度由成员任务状态派生。"""
+
+    __tablename__ = "batch_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    max_concurrency: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
 

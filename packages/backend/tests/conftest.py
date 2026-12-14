@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -17,6 +18,9 @@ os.environ["CRAWLER_MAX_RETRIES"] = "0"
 os.environ["CRAWLER_TIMEOUT_SECONDS"] = "5"
 os.environ["WORKER_MAX_ATTEMPTS"] = "1"
 os.environ["WORKER_HEARTBEAT_STALE_SECONDS"] = "30"
+# 测试环境默认关闭鉴权与限流；需要验证时用独立 Settings 构建应用
+os.environ["AUTH_ENABLED"] = "false"
+os.environ["RATE_LIMIT_ENABLED"] = "false"
 
 import pytest  # noqa: E402
 
@@ -27,6 +31,21 @@ THIN_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><title>短页面</title></head>
 <body><h1>短页面</h1><p>一句话。</p></body></html>"""
 
+LLMS_TXT = """# 示例站点
+
+> 用于测试的 llms.txt
+
+## 页面
+
+- [文章](https://example.com/article)：示例文章
+"""
+
+SITEMAP_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://example.com/article</loc></url>
+</urlset>
+"""
+
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
@@ -35,12 +54,21 @@ class _Handler(BaseHTTPRequestHandler):
                 "text/plain; charset=utf-8",
                 "User-agent: *\nAllow: /\nDisallow: /blocked\n",
             )
+        elif self.path == "/llms.txt":
+            self._send("text/plain; charset=utf-8", LLMS_TXT)
+        elif self.path == "/sitemap.xml":
+            self._send("application/xml; charset=utf-8", SITEMAP_XML)
         elif self.path == "/article":
             self._send("text/html; charset=utf-8", ARTICLE_HTML)
         elif self.path == "/thin":
             self._send("text/html; charset=utf-8", THIN_HTML)
         elif self.path == "/blocked":
             self._send("text/html; charset=utf-8", ARTICLE_HTML)
+        elif self.path == "/binary":
+            self._send("application/pdf", "%PDF-1.4 二进制内容")
+        elif self.path == "/slow":
+            time.sleep(0.6)
+            self._send("text/plain; charset=utf-8", "slow")
         elif self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/article")
@@ -60,7 +88,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):  # 客户端超时后主动断开
+            pass
 
     def log_message(self, *args) -> None:  # 静默测试日志
         return

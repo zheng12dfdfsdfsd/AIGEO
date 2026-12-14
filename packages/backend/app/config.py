@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     crawler_allow_private_hosts: bool = False
     crawler_robots_allow_on_error: bool = False
 
+    # 鉴权与入站限流：本地默认关闭鉴权，生产必须开启并配置 API_TOKEN
+    auth_enabled: bool = False
+    api_token: str = ""
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = Field(default=60, ge=1)
+    rate_limit_window_seconds: float = Field(default=60.0, gt=0)
+
     # 异步任务
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
     worker_concurrency: int = Field(default=2, ge=1, le=8)
@@ -56,9 +63,20 @@ class Settings(BaseSettings):
             raise ValueError(f"AI_PROVIDER 只能是 {sorted(allowed)} 之一")
         return value
 
+    @model_validator(mode="after")
+    def _validate_auth(self) -> "Settings":
+        if self.auth_enabled and not self.api_token_list:
+            raise ValueError("AUTH_ENABLED=true 时必须配置 API_TOKEN")
+        return self
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def api_token_list(self) -> list[str]:
+        """支持逗号分隔多个 Token，便于轮换。"""
+        return [item.strip() for item in self.api_token.split(",") if item.strip()]
 
     @property
     def is_sqlite(self) -> bool:

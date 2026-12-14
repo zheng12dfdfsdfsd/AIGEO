@@ -1,4 +1,4 @@
-"""建表入口：python -m app.db.init"""
+"""数据库初始化入口：python -m app.db.init（Alembic 升级到最新结构）。"""
 
 import logging
 
