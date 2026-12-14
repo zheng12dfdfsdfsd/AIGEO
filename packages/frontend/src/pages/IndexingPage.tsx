@@ -15,7 +15,7 @@ import { IndexingCheckTable } from "../components/IndexingCheckTable";
 import { IndexingFileCard } from "../components/IndexingFileCard";
 import { IndexingSearchForm } from "../components/IndexingSearchForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
-import { formatDateTime, originOf } from "../utils";
+import { formatDateTime, siteOrigin } from "../utils";
 
 const FILE_LABELS: Record<IndexingFileKey, string> = {
   llms: "llms.txt",
@@ -50,7 +50,8 @@ export function IndexingPage() {
     let cancelled = false;
     setChecksLoading(true);
     setChecksError(null);
-    listIndexingChecks(historySite)
+    // 站点地址可能带凭据，不在请求查询串中传递，拉回列表后按域名筛选。
+    listIndexingChecks()
       .then((data) => {
         if (cancelled) return;
         setChecks(data.items);
@@ -65,7 +66,12 @@ export function IndexingPage() {
     return () => {
       cancelled = true;
     };
-  }, [historySite, checksReload]);
+  }, [checksReload]);
+
+  const visibleChecks = historySite
+    ? checks.filter((item) => siteOrigin(item.site_url) === historySite)
+    : checks;
+  const checksTruncated = checks.length < checkTotal;
 
   async function handleCheck() {
     if (!site.trim() || loading) return;
@@ -90,7 +96,7 @@ export function IndexingPage() {
     setRecheckNotice(null);
     try {
       const record = await triggerIndexingRecheck(target);
-      setHistorySite(target);
+      setHistorySite(siteOrigin(target) ?? "");
       setChecksReload((value) => value + 1);
       setRecheckNotice(`复检完成，结论：${INDEXING_CHECK_STATUS_LABELS[record.status]}`);
     } catch (err) {
@@ -101,7 +107,8 @@ export function IndexingPage() {
   }
 
   function reloadChecks() {
-    if (site.trim()) setHistorySite(site.trim());
+    const origin = siteOrigin(site);
+    if (origin) setHistorySite(origin);
     setChecksReload((value) => value + 1);
     setRecheckNotice(null);
     setRecheckError(null);
@@ -296,7 +303,9 @@ export function IndexingPage() {
           <h2>复检历史</h2>
           <div className="button-row">
             <span className="muted small">
-              {historySite ? `站点 ${originOf(historySite) ?? historySite}` : "全部站点"} · 共 {checkTotal} 条
+              {historySite ? `站点 ${historySite}` : "全部站点"} · 共{" "}
+              {historySite ? visibleChecks.length : checkTotal} 条
+              {historySite && checksTruncated ? `（仅筛选最近 ${checks.length} 条）` : ""}
             </span>
             <button type="button" className="ghost-button" onClick={reloadChecks}>
               <RefreshCw className="icon" aria-hidden="true" />
@@ -313,10 +322,14 @@ export function IndexingPage() {
             message={checksError.message}
             onRetry={reloadChecks}
           />
-        ) : checks.length === 0 ? (
+        ) : visibleChecks.length === 0 ? (
           <EmptyState
-            title="还没有复检记录"
-            description="点击「立即复检并记录」会把本次检查写入历史；也可以在定时任务中设置周期复检。"
+            title={historySite ? "该站点还没有复检记录" : "还没有复检记录"}
+            description={
+              historySite
+                ? "当前站点还没有复检记录，点击下方按钮立即复检并写入历史。"
+                : "点击「立即复检并记录」会把本次检查写入历史；也可以在定时任务中设置周期复检。"
+            }
             action={
               <button
                 type="button"
@@ -330,7 +343,7 @@ export function IndexingPage() {
             }
           />
         ) : (
-          <IndexingCheckTable items={checks} />
+          <IndexingCheckTable items={visibleChecks} />
         )}
       </section>
     </div>

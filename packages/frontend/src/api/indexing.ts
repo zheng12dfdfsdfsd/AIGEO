@@ -260,13 +260,10 @@ export function triggerIndexingRecheck(
   });
 }
 
-export function listIndexingChecks(
-  siteUrl?: string,
-  limit = 100,
-): Promise<IndexingCheckListResponse> {
-  const search = new URLSearchParams({ limit: String(limit) });
-  if (siteUrl?.trim()) search.set("site_url", siteUrl.trim());
-  return request<IndexingCheckListResponse>(`/api/v1/indexing/checks?${search.toString()}`);
+export function listIndexingChecks(limit = 200): Promise<IndexingCheckListResponse> {
+  // 站点地址可能带查询串或锚点（含 token 等凭据），不能放进请求 URL；
+  // 站点筛选统一在前端按域名完成，这里只按条数拉取。
+  return request<IndexingCheckListResponse>(`/api/v1/indexing/checks?limit=${limit}`);
 }
 
 export function getIndexingCheck(checkId: string): Promise<IndexingCheckRecord> {

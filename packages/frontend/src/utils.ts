@@ -121,6 +121,13 @@ export function originOf(url: string): string | null {
   }
 }
 
+/** 站点域名标识：缺少协议时按 https 补全，供按站点筛选使用。 */
+export function siteOrigin(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return originOf(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`);
+}
+
 export function isValidHost(hostname: string): boolean {
   if (hostname.startsWith("[")) return true;
   if (hostname === "localhost") return true;
