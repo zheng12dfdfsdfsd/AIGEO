@@ -1,9 +1,20 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.3.0
+  version: 1.4.0
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.4.0 变更（feat/indexing-schedule，仅新增，不改既有字段）：
+    - 新增 JSON-LD 生成接口 `/indexing/json-ld`（Article/FAQPage/Organization/BreadcrumbList）
+      与结构校验结果；
+    - 新增 sitemap 站点爬取接口 `/indexing/sitemap`（同源、限深限量、遵守 robots）；
+    - 新增收录复检接口 `/indexing/recheck` 与历史 `/indexing/checks`；
+    - 新增定时任务 `/schedules`（收录复检、问题集监测），执行历史 `/schedules/{id}/runs`；
+    - 新增变化告警 `/alerts`、单条已读与全部已读；
+    - 新增错误码：`SCHEDULE_NOT_FOUND` / `INDEXING_CHECK_NOT_FOUND` / `ALERT_NOT_FOUND`；
+    - 新增表：scheduled_tasks / scheduled_task_runs / indexing_checks / alerts
+      （迁移 20261215_0005）。原有字段语义未改动。
 
     1.3.0 变更（feat/doubao-qwen，仅新增）：
     - 测量平台新增网页版会话 `doubao_web` / `qwen_web`，`MeasurementMode` 追加 `web_session`；
@@ -63,6 +74,10 @@ tags:
     description: 收录文件生成与校验
   - name: measurement
     description: AI 平台可见性测量（问题集、真实调用、回答分析、报告对比）
+  - name: schedules
+    description: 定时任务（收录复检、问题集监测）
+  - name: alerts
+    description: 变化告警（收录状态、诊断分数、可见性指标）
 
 paths:
   /api/v1/health/live:
@@ -642,6 +657,402 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/indexing/json-ld:
+    post:
+      tags: [indexing]
+      operationId: generateJsonLd
+      summary: 抓取页面并生成 Article/FAQPage/Organization/BreadcrumbList 片段
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonLdGenerateRequest"
+      responses:
+        "200":
+          description: 四类结构化数据片段与结构校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonLdGenerateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/sitemap:
+    post:
+      tags: [indexing]
+      operationId: crawlSitemap
+      summary: 爬取目标站点生成 sitemap.xml（同源、限深限量、遵守 robots）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SitemapCrawlRequest"
+      responses:
+        "200":
+          description: 爬取结果与可复制的 sitemap.xml
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SitemapCrawlResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/recheck:
+    post:
+      tags: [indexing]
+      operationId: recheckIndexing
+      summary: 立即复检收录文件与关键页面，并记录一条历史
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexingRecheckRequest"
+      responses:
+        "200":
+          description: 本次复检结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/checks:
+    get:
+      tags: [indexing]
+      operationId: listIndexingChecks
+      summary: 收录复检历史（按站点过滤，倒序）
+      parameters:
+        - name: site_url
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 复检历史
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingCheckListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/checks/{checkId}:
+    get:
+      tags: [indexing]
+      operationId: getIndexingCheck
+      summary: 收录复检详情
+      parameters:
+        - name: checkId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 复检详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/schedules:
+    post:
+      tags: [schedules]
+      operationId: createSchedule
+      summary: 创建定时任务（收录复检 / 问题集监测）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      tags: [schedules]
+      operationId: listSchedules
+      summary: 定时任务列表
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 定时任务列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/schedules/{scheduleId}:
+    get:
+      tags: [schedules]
+      operationId: getSchedule
+      summary: 定时任务详情
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 定时任务详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    patch:
+      tags: [schedules]
+      operationId: updateSchedule
+      summary: 调整周期、开关或参数
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的定时任务
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [schedules]
+      operationId: deleteSchedule
+      summary: 删除定时任务及其执行历史
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/schedules/{scheduleId}/run:
+    post:
+      tags: [schedules]
+      operationId: runScheduleNow
+      summary: 立即执行一次（把 next_run_at 置为当前时间）
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已置为到期，等待调度循环领取
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/schedules/{scheduleId}/runs:
+    get:
+      tags: [schedules]
+      operationId: listScheduleRuns
+      summary: 定时任务执行历史
+      parameters:
+        - name: scheduleId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 执行历史
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduleRunListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: 变化告警列表（可按未读/类型过滤）
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: unread_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: kind
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/AlertKind"
+      responses:
+        "200":
+          description: 告警列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alerts/read-all:
+    post:
+      tags: [alerts]
+      operationId: readAllAlerts
+      summary: 把全部未读告警标记为已读
+      responses:
+        "200":
+          description: 更新条数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertReadAllResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alerts/{alertId}/read:
+    post:
+      tags: [alerts]
+      operationId: readAlert
+      summary: 标记单条告警为已读
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已读告警
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+
 components:
   securitySchemes:
     ApiToken:
@@ -723,6 +1134,7 @@ components:
         - PARSE_FAILED / INTERNAL_ERROR / WORKER_LOST
         - VALIDATION_ERROR / AUDIT_NOT_FOUND / BATCH_NOT_FOUND / AUDIT_NOT_RETRYABLE
         - PLATFORM_NOT_CONFIGURED / QUESTION_SET_NOT_FOUND / SNAPSHOT_NOT_FOUND
+        - SCHEDULE_NOT_FOUND / INDEXING_CHECK_NOT_FOUND / ALERT_NOT_FOUND
         - UNAUTHORIZED / RATE_LIMITED
         - NOT_FOUND / HTTP_ERROR
       enum:
@@ -746,6 +1158,9 @@ components:
         - PLATFORM_NOT_CONFIGURED
         - QUESTION_SET_NOT_FOUND
         - SNAPSHOT_NOT_FOUND
+        - SCHEDULE_NOT_FOUND
+        - INDEXING_CHECK_NOT_FOUND
+        - ALERT_NOT_FOUND
         - UNAUTHORIZED
         - RATE_LIMITED
         - NOT_FOUND
@@ -2536,3 +2951,478 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SnapshotComparison"
             - type: "null"
+
+    JsonLdType:
+      type: string
+      enum: [Article, FAQPage, Organization, BreadcrumbList]
+
+    JsonLdGenerateRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/JsonLdType"
+          default: [Article, FAQPage, Organization, BreadcrumbList]
+        site_name:
+          type: string
+
+    JsonLdBlock:
+      type: object
+      required: [type, data, script, valid, issues]
+      properties:
+        type:
+          $ref: "#/components/schemas/JsonLdType"
+        data:
+          type: object
+          additionalProperties: true
+        script:
+          type: string
+          description: 可直接粘贴的 <script type="application/ld+json"> 片段
+        valid:
+          type: boolean
+        issues:
+          type: array
+          items:
+            type: string
+
+    JsonLdGenerateResponse:
+      type: object
+      required: [url, blocks]
+      properties:
+        url:
+          type: string
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/JsonLdBlock"
+
+    SitemapCrawlRequest:
+      type: object
+      required: [site_url]
+      properties:
+        site_url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        max_depth:
+          type: integer
+          minimum: 0
+          maximum: 5
+          default: 2
+        max_urls:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          default: 200
+        extra_urls:
+          type: array
+          items:
+            type: string
+
+    SitemapPageItem:
+      type: object
+      required: [url, title, depth]
+      properties:
+        url:
+          type: string
+        title:
+          type: string
+        depth:
+          type: integer
+          minimum: 0
+
+    SitemapSkippedItem:
+      type: object
+      required: [url, reason]
+      properties:
+        url:
+          type: string
+        reason:
+          type: string
+
+    SitemapCrawlStats:
+      type: object
+      required: [crawled, skipped, max_depth, max_urls, truncated]
+      properties:
+        crawled:
+          type: integer
+        skipped:
+          type: integer
+        max_depth:
+          type: integer
+        max_urls:
+          type: integer
+        truncated:
+          type: boolean
+
+    SitemapCrawlResponse:
+      type: object
+      required: [site_url, urls, pages, skipped, artifact, stats]
+      properties:
+        site_url:
+          type: string
+        urls:
+          type: array
+          items:
+            type: string
+        pages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SitemapPageItem"
+        skipped:
+          type: array
+          items:
+            $ref: "#/components/schemas/SitemapSkippedItem"
+        artifact:
+          $ref: "#/components/schemas/IndexingArtifact"
+        stats:
+          $ref: "#/components/schemas/SitemapCrawlStats"
+
+    IndexingPageCheck:
+      type: object
+      required: [url, accessible, status_code, error_code, checked_at]
+      properties:
+        url:
+          type: string
+        accessible:
+          type: boolean
+        status_code:
+          type: [integer, "null"]
+        error_code:
+          type: [string, "null"]
+        checked_at:
+          type: string
+          format: date-time
+
+    IndexingRecheckRequest:
+      type: object
+      required: [site_url]
+      properties:
+        site_url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        key_pages:
+          type: array
+          items:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingFileKind"
+          default: [llms_txt, sitemap_xml, robots_txt]
+
+    IndexingCheckStatus:
+      type: string
+      enum: [ok, partial, failed]
+
+    IndexingCheckSource:
+      type: string
+      enum: [manual, scheduled]
+
+    IndexingCheck:
+      type: object
+      required: [id, site_url, status, source, schedule_id, files, pages, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_url:
+          type: string
+        status:
+          $ref: "#/components/schemas/IndexingCheckStatus"
+        source:
+          $ref: "#/components/schemas/IndexingCheckSource"
+        schedule_id:
+          type: [string, "null"]
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingFileCheck"
+        pages:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingPageCheck"
+        created_at:
+          type: string
+          format: date-time
+
+    IndexingCheckListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingCheck"
+        total:
+          type: integer
+
+    ScheduleKind:
+      type: string
+      enum: [indexing_recheck, measurement_monitor]
+
+    ScheduleStatus:
+      type: string
+      enum: [succeeded, partial, skipped, failed]
+
+    ScheduleCreateRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          $ref: "#/components/schemas/ScheduleKind"
+        interval_seconds:
+          type: integer
+          minimum: 60
+          maximum: 2592000
+          default: 86400
+        site_url:
+          type: [string, "null"]
+          maxLength: 2048
+        key_pages:
+          type: array
+          items:
+            type: string
+        question_set_id:
+          type: [string, "null"]
+          maxLength: 64
+        platforms:
+          type: array
+          items:
+            type: string
+        label:
+          type: [string, "null"]
+          maxLength: 200
+        start_immediately:
+          type: boolean
+          default: true
+
+    ScheduleUpdateRequest:
+      type: object
+      properties:
+        interval_seconds:
+          type: integer
+          minimum: 60
+          maximum: 2592000
+        enabled:
+          type: boolean
+        key_pages:
+          type: array
+          items:
+            type: string
+        platforms:
+          type: array
+          items:
+            type: string
+        label:
+          type: [string, "null"]
+          maxLength: 200
+
+    ScheduleSummary:
+      type: object
+      required:
+        - id
+        - kind
+        - site_url
+        - key_pages
+        - question_set_id
+        - platforms
+        - label
+        - interval_seconds
+        - enabled
+        - next_run_at
+        - last_run_at
+        - last_status
+        - last_error_code
+        - last_error_message
+        - run_count
+        - failure_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/ScheduleKind"
+        site_url:
+          type: [string, "null"]
+        key_pages:
+          type: array
+          items:
+            type: string
+        question_set_id:
+          type: [string, "null"]
+        platforms:
+          type: array
+          items:
+            type: string
+        label:
+          type: [string, "null"]
+        interval_seconds:
+          type: integer
+        enabled:
+          type: boolean
+        next_run_at:
+          type: string
+          format: date-time
+        last_run_at:
+          type: [string, "null"]
+          format: date-time
+        last_status:
+          oneOf:
+            - $ref: "#/components/schemas/ScheduleStatus"
+            - type: "null"
+        last_error_code:
+          type: [string, "null"]
+        last_error_message:
+          type: [string, "null"]
+        run_count:
+          type: integer
+        failure_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ScheduleListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduleSummary"
+        total:
+          type: integer
+
+    ScheduleRunItem:
+      type: object
+      required:
+        - id
+        - schedule_id
+        - kind
+        - status
+        - snapshot_id
+        - detail
+        - error_code
+        - error_message
+        - started_at
+        - finished_at
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        schedule_id:
+          type: string
+        kind:
+          $ref: "#/components/schemas/ScheduleKind"
+        status:
+          $ref: "#/components/schemas/ScheduleStatus"
+        snapshot_id:
+          type: [string, "null"]
+        detail:
+          type: object
+          additionalProperties: true
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    ScheduleRunListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduleRunItem"
+        total:
+          type: integer
+
+    AlertKind:
+      type: string
+      enum: [indexing_status_changed, audit_score_changed, visibility_changed]
+
+    AlertSeverity:
+      type: string
+      enum: [info, warning, critical]
+
+    AlertItem:
+      type: object
+      required:
+        - id
+        - kind
+        - severity
+        - title
+        - message
+        - entity_type
+        - entity_id
+        - data
+        - created_at
+        - read_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/AlertKind"
+        severity:
+          $ref: "#/components/schemas/AlertSeverity"
+        title:
+          type: string
+        message:
+          type: string
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        read_at:
+          type: [string, "null"]
+          format: date-time
+
+    AlertListResponse:
+      type: object
+      required: [items, total, unread]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertItem"
+        total:
+          type: integer
+        unread:
+          type: integer
+
+    AlertReadAllResponse:
+      type: object
+      required: [updated]
+      properties:
+        updated:
+          type: integer

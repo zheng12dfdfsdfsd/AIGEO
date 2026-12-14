@@ -126,3 +126,34 @@ def test_text_fetcher_timeout(sample_site: str) -> None:
     )
     with pytest.raises(FetchTimeoutError):
         asyncio.run(TextFetcher(settings).get(f"{sample_site}/slow"))
+
+
+def test_recheck_api_records_history(client, sample_site: str, gone_site: str) -> None:
+    ok = client.post(
+        "/api/v1/indexing/recheck",
+        json={"site_url": sample_site, "key_pages": [f"{sample_site}/article"]},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["status"] == "ok"
+    assert body["source"] == "manual"
+    assert len(body["files"]) == 3
+    assert body["pages"][0]["accessible"] is True
+    check_id = body["id"]
+
+    failed = client.post(
+        "/api/v1/indexing/recheck", json={"site_url": gone_site}
+    )
+    assert failed.status_code == 200
+    assert failed.json()["status"] == "failed"
+
+    history = client.get(
+        "/api/v1/indexing/checks", params={"site_url": f"{sample_site}/"}
+    ).json()
+    assert history["total"] == 1
+    assert history["items"][0]["id"] == check_id
+
+    detail = client.get(f"/api/v1/indexing/checks/{check_id}")
+    assert detail.status_code == 200
+    assert detail.json()["site_url"] == f"{sample_site}/"
+    assert client.get("/api/v1/indexing/checks/nope").status_code == 404

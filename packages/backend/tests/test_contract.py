@@ -6,9 +6,10 @@ import pytest
 import yaml
 from openapi_spec_validator import validate
 
+from app.alerts import schemas as alerts
 from app.measurement import schemas as measurement
 from app.schemas import audit as models
-from app.schemas import batch, indexing, metrics
+from app.schemas import batch, indexing, metrics, schedule
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
 
@@ -66,6 +67,27 @@ def _properties(spec: dict, name: str) -> set[str]:
         (indexing.IndexingValidateRequest, "IndexingValidateRequest"),
         (indexing.IndexingFileCheck, "IndexingFileCheck"),
         (indexing.IndexingValidateResponse, "IndexingValidateResponse"),
+        (indexing.JsonLdGenerateRequest, "JsonLdGenerateRequest"),
+        (indexing.JsonLdBlock, "JsonLdBlock"),
+        (indexing.JsonLdGenerateResponse, "JsonLdGenerateResponse"),
+        (indexing.SitemapCrawlRequest, "SitemapCrawlRequest"),
+        (indexing.SitemapPageItem, "SitemapPageItem"),
+        (indexing.SitemapSkippedItem, "SitemapSkippedItem"),
+        (indexing.SitemapCrawlStats, "SitemapCrawlStats"),
+        (indexing.SitemapCrawlResponse, "SitemapCrawlResponse"),
+        (indexing.IndexingPageCheck, "IndexingPageCheck"),
+        (indexing.IndexingRecheckRequest, "IndexingRecheckRequest"),
+        (indexing.IndexingCheck, "IndexingCheck"),
+        (indexing.IndexingCheckListResponse, "IndexingCheckListResponse"),
+        (schedule.ScheduleCreateRequest, "ScheduleCreateRequest"),
+        (schedule.ScheduleUpdateRequest, "ScheduleUpdateRequest"),
+        (schedule.ScheduleSummary, "ScheduleSummary"),
+        (schedule.ScheduleListResponse, "ScheduleListResponse"),
+        (schedule.ScheduleRunItem, "ScheduleRunItem"),
+        (schedule.ScheduleRunListResponse, "ScheduleRunListResponse"),
+        (alerts.AlertItem, "AlertItem"),
+        (alerts.AlertListResponse, "AlertListResponse"),
+        (alerts.AlertReadAllResponse, "AlertReadAllResponse"),
         (measurement.QuestionInput, "QuestionInput"),
         (measurement.CompetitorInput, "CompetitorInput"),
         (measurement.QuestionSetCreateRequest, "QuestionSetCreateRequest"),

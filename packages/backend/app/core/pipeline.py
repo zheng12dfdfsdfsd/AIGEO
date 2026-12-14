@@ -6,6 +6,8 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
+from app.alerts.policy import thresholds_from_settings
+from app.alerts.rules import evaluate_audit_score_change
 from app.config import Settings
 from app.core.audit_service import add_event
 from app.core.redaction import redact_text
@@ -239,6 +241,15 @@ class AuditPipeline:
                 status="succeeded",
                 message=f"诊断完成，得分 {result.scoring.final_score}（{result.scoring.grade}）",
             )
+            try:
+                evaluate_audit_score_change(
+                    session,
+                    audit=audit,
+                    thresholds=thresholds_from_settings(self._settings),
+                )
+            except Exception:
+                # 告警失败不能影响诊断结果落库。
+                logger.exception("诊断分数变化告警写入失败：%s", audit_id)
 
     def _fail(self, audit_id: str, code: str, message: str, retryable: bool) -> None:
         message = redact_text(message)

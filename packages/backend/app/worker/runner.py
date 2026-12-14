@@ -14,6 +14,7 @@ from app.core.logging_setup import configure_logging
 from app.core.pipeline import AuditPipeline
 from app.core.queue import claim_next, heartbeat, recover_stale_jobs, renew_leases
 from app.db.session import init_db, session_scope
+from app.scheduler.runner import scheduler_loop
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,12 @@ async def run() -> None:
             for _ in range(settings.worker_concurrency)
         ],
     ]
+    if settings.scheduler_enabled:
+        tasks.append(
+            asyncio.create_task(
+                scheduler_loop(settings, f"{worker_id}-scheduler", stop)
+            )
+        )
     await stop.wait()
     logger.info("Worker 收到退出信号，正在停止")
     for task in tasks:

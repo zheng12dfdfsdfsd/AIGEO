@@ -46,6 +46,18 @@ class Settings(BaseSettings):
     worker_job_lease_seconds: float = Field(default=120.0, ge=3)
     worker_recover_interval_seconds: float = Field(default=30.0, gt=0)
 
+    # 定时调度：任务定义、下次执行时间与租约全部落库，重启不丢、同任务不并发。
+    scheduler_enabled: bool = True
+    scheduler_tick_seconds: float = Field(default=30.0, gt=0)
+    scheduler_lease_seconds: float = Field(default=600.0, ge=30)
+    scheduler_batch_size: int = Field(default=10, ge=1, le=50)
+
+    # 变化告警阈值：诊断分数绝对变化、可见性比例指标变化、平均排名变化。
+    alerting_enabled: bool = True
+    alert_score_delta_threshold: int = Field(default=10, ge=1, le=100)
+    alert_visibility_delta_threshold: float = Field(default=0.2, ge=0.0, le=1.0)
+    alert_rank_delta_threshold: float = Field(default=1.0, ge=0.0)
+
     log_level: str = "INFO"
 
     @model_validator(mode="after")

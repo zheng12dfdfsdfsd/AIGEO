@@ -9,8 +9,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.alerts import router as alerts_router
 from app.api.errors import register_exception_handlers
-from app.api.routes import audits, batches, indexing, metrics, system
+from app.api.routes import audits, batches, indexing, metrics, schedules, system
 from app.api.security import ApiSecurityMiddleware
 from app.config import Settings, get_settings
 from app.core.logging_setup import configure_logging
@@ -56,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(metrics.router, prefix=settings.api_prefix)
     app.include_router(indexing.router, prefix=settings.api_prefix)
     app.include_router(measurement_router.router, prefix=settings.api_prefix)
+    app.include_router(schedules.router, prefix=settings.api_prefix)
+    app.include_router(alerts_router.router, prefix=settings.api_prefix)
     return app
 
 

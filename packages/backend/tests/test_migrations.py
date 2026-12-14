@@ -24,6 +24,10 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
         "measurement_snapshots",
         "measurement_runs",
         "measurement_answers",
+        "scheduled_tasks",
+        "scheduled_task_runs",
+        "indexing_checks",
+        "alerts",
     } <= tables
 
     audit_columns = {column["name"] for column in inspector.get_columns("audits")}
@@ -40,4 +44,30 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     }
     assert "uq_measurement_snapshots_active" in {
         index["name"] for index in inspector.get_indexes("measurement_snapshots")
+    }
+    task_columns = {column["name"] for column in inspector.get_columns("scheduled_tasks")}
+    assert {
+        "kind",
+        "target",
+        "interval_seconds",
+        "next_run_at",
+        "lease_expires_at",
+        "locked_by",
+        "run_count",
+    } <= task_columns
+    assert {index["name"] for index in inspector.get_indexes("scheduled_tasks")} >= {
+        "ix_scheduled_tasks_due",
+        "ix_scheduled_tasks_kind",
+    }
+    assert {
+        "status",
+        "snapshot_id",
+        "detail",
+        "error_code",
+    } <= {column["name"] for column in inspector.get_columns("scheduled_task_runs")}
+    assert {"status", "files", "pages", "schedule_id"} <= {
+        column["name"] for column in inspector.get_columns("indexing_checks")
+    }
+    assert {"kind", "severity", "entity_id", "read_at"} <= {
+        column["name"] for column in inspector.get_columns("alerts")
     }

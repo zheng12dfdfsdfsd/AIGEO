@@ -14,6 +14,8 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from app.alerts.policy import AlertThresholds, thresholds_from_settings
+from app.alerts.rules import evaluate_visibility_change
 from app.core.redaction import redact_text
 from app.db.session import session_scope
 from app.geo.pwc import TargetProfile
@@ -62,10 +64,12 @@ class MeasurementRunner:
         settings: MeasurementSettings,
         *,
         sleep=None,
+        alert_thresholds: AlertThresholds | None = None,
     ) -> None:
         self._platforms = platforms
         self._settings = settings
         self._sleep = sleep
+        self._alert_thresholds = alert_thresholds
 
     async def execute(self, snapshot_id: str) -> None:
         prepared = self._prepare(snapshot_id)
@@ -245,3 +249,13 @@ class MeasurementRunner:
                     snapshot.status = STATUS_PARTIAL
                 else:
                     snapshot.status = STATUS_SUCCEEDED
+                try:
+                    evaluate_visibility_change(
+                        session,
+                        snapshot=snapshot,
+                        runs=runs,
+                        thresholds=self._alert_thresholds or thresholds_from_settings(),
+                    )
+                except Exception:
+                    # 告警失败不能影响测量结果落库。
+                    logger.exception("可见性变化告警写入失败：%s", snapshot_id)
