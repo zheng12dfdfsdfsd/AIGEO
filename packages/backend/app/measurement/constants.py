@@ -21,12 +21,29 @@ DEFAULT_MAX_CONCURRENCY = 4
 # 同一平台两次请求的最小间隔（秒）：多数平台按 QPS 计费/限流，默认 1 QPS。
 DEFAULT_MIN_INTERVAL_SECONDS = 1.0
 # 单次 HTTP 请求超时（秒），与 AI 评分默认值保持一致。
+# 网页版 SSE 建议通过 GEO_MEASUREMENT_TIMEOUT_SECONDS=180 覆盖（文档 §6.1）。
 DEFAULT_TIMEOUT_SECONDS = 30.0
 # 首次 + 2 次重试；只对可重试错误（429/5xx/超时/网络）生效。
 DEFAULT_MAX_ATTEMPTS = 3
 # 指数退避：1s → 2s → 4s，上限 8s；有 Retry-After 时取两者较大值。
 DEFAULT_RETRY_BASE_SECONDS = 1.0
 DEFAULT_RETRY_MAX_SECONDS = 8.0
+
+# ---------------------------------------------------------------------------
+# 网页版会话限速（docs/protocol/doubao-qwen.md §5.2 / §6.1）
+# ---------------------------------------------------------------------------
+# 单账号串行；请求间隔 10–20 秒（基准 15s + ±30% 抖动 = 10.5–19.5s）。
+# 基准值 15 是文档「10–20 秒」区间的中点，抖动比例沿用文档 ±30%。
+DEFAULT_WEB_INTERVAL_SECONDS = 15.0
+DEFAULT_WEB_INTERVAL_JITTER = 0.3
+WEB_INTERVAL_MIN_SECONDS = 10.0
+WEB_INTERVAL_MAX_SECONDS = 20.0
+# 文档 §5.2 限速结论：每分钟不超过 6 次。
+WEB_RATE_WINDOW_SECONDS = 60.0
+DEFAULT_WEB_MAX_PER_MINUTE = 6
+# 文档 §5.2：连续失败 3 次熔断，禁用账号 30–60 分钟；默认取 30 分钟。
+DEFAULT_WEB_CIRCUIT_THRESHOLD = 3
+DEFAULT_WEB_CIRCUIT_SECONDS = 1800.0
 
 # ---------------------------------------------------------------------------
 # 数据边界

@@ -371,13 +371,15 @@ def test_api_without_key_never_creates_results(client, monkeypatch) -> None:
     assert capabilities[0]["mode"] == "local_heuristic"
     assert capabilities[0]["reason"]
 
-    # 未指定平台时列出全部支持平台，且一律未配置（不伪造可用状态）
+    # 未指定平台时列出全部支持平台（含网页版会话），且一律未配置（不伪造可用状态）
     all_platforms = client.get("/api/v1/measurement/platforms").json()["items"]
     assert {item["platform"] for item in all_platforms} == {
         "openai_compatible",
         "perplexity",
         "doubao",
         "kimi",
+        "doubao_web",
+        "qwen_web",
     }
     assert all(item["configured"] is False for item in all_platforms)
 

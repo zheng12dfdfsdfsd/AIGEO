@@ -9,9 +9,18 @@
     GEO_MEASUREMENT_MAX_ATTEMPTS=3
     GEO_MEASUREMENT_RETRY_BASE_SECONDS=1.0
     GEO_MEASUREMENT_RETRY_MAX_SECONDS=8.0
+    # 网页版会话（豆包/千问）：单账号串行、10–20s 间隔、≤6 次/分钟、连续失败熔断
+    GEO_MEASUREMENT_WEB_INTERVAL_SECONDS=15
+    GEO_MEASUREMENT_WEB_INTERVAL_JITTER=0.3
+    GEO_MEASUREMENT_WEB_MAX_PER_MINUTE=6
+    GEO_MEASUREMENT_WEB_CIRCUIT_THRESHOLD=3
+    GEO_MEASUREMENT_WEB_CIRCUIT_SECONDS=1800
 
 平台密钥仍由 ``GEO_<PLATFORM>_API_KEY`` / ``_BASE_URL`` / ``_MODEL`` 提供，
 与评分适配器共用一套配置，避免出现两份密钥来源。
+
+网页版会话平台（``doubao_web`` / ``qwen_web``）的 Cookie/Token/签名只从环境变量读取，
+不落库、不写日志：见 ``app/platforms/doubao_web.py`` / ``qwen_web.py`` 的字段清单。
 """
 
 from __future__ import annotations
@@ -27,14 +36,28 @@ from app.measurement.constants import (
     DEFAULT_RETRY_BASE_SECONDS,
     DEFAULT_RETRY_MAX_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_WEB_CIRCUIT_SECONDS,
+    DEFAULT_WEB_CIRCUIT_THRESHOLD,
+    DEFAULT_WEB_INTERVAL_JITTER,
+    DEFAULT_WEB_INTERVAL_SECONDS,
+    DEFAULT_WEB_MAX_PER_MINUTE,
 )
-from app.platforms.base import MODE_EXTERNAL, MODE_LOCAL, ChatPlatform
+from app.platforms.base import MODE_LOCAL, ChatPlatform
+from app.platforms.doubao_web import DoubaoWebPlatform, doubao_config_from_env
+from app.platforms.qwen_web import QwenWebPlatform, qwen_config_from_env
 from app.platforms.registry import (
     PLATFORM_CLASSES,
     PlatformConfig,
     build_platform,
     platform_config_from_env,
 )
+
+# 测量链路可选的网页版会话平台（不进入评分链路的 PLATFORM_CLASSES）。
+WEB_PLATFORM_FACTORIES = {
+    "doubao_web": DoubaoWebPlatform,
+    "qwen_web": QwenWebPlatform,
+}
+MEASUREMENT_PLATFORM_NAMES: tuple[str, ...] = (*PLATFORM_CLASSES, *WEB_PLATFORM_FACTORIES)
 
 
 @dataclass(frozen=True)
@@ -46,6 +69,12 @@ class MeasurementSettings:
     max_attempts: int = DEFAULT_MAX_ATTEMPTS
     retry_base_seconds: float = DEFAULT_RETRY_BASE_SECONDS
     retry_max_seconds: float = DEFAULT_RETRY_MAX_SECONDS
+    web_interval_seconds: float = DEFAULT_WEB_INTERVAL_SECONDS
+    web_interval_jitter: float = DEFAULT_WEB_INTERVAL_JITTER
+    web_max_per_minute: int = DEFAULT_WEB_MAX_PER_MINUTE
+    web_circuit_threshold: int = DEFAULT_WEB_CIRCUIT_THRESHOLD
+    web_circuit_seconds: float = DEFAULT_WEB_CIRCUIT_SECONDS
+
 
 
 def _float_env(env: Mapping[str, str], key: str, default: float, *, minimum: float) -> float:
@@ -130,7 +159,65 @@ def measurement_settings_from_env(
             DEFAULT_RETRY_MAX_SECONDS,
             minimum=0.0,
         ),
+        web_interval_seconds=_float_env(
+            source,
+            "GEO_MEASUREMENT_WEB_INTERVAL_SECONDS",
+            DEFAULT_WEB_INTERVAL_SECONDS,
+            minimum=0.0,
+        ),
+        web_interval_jitter=_float_env(
+            source,
+            "GEO_MEASUREMENT_WEB_INTERVAL_JITTER",
+            DEFAULT_WEB_INTERVAL_JITTER,
+            minimum=0.0,
+        ),
+        web_max_per_minute=_int_env(
+            source,
+            "GEO_MEASUREMENT_WEB_MAX_PER_MINUTE",
+            DEFAULT_WEB_MAX_PER_MINUTE,
+            minimum=1,
+            maximum=60,
+        ),
+        web_circuit_threshold=_int_env(
+            source,
+            "GEO_MEASUREMENT_WEB_CIRCUIT_THRESHOLD",
+            DEFAULT_WEB_CIRCUIT_THRESHOLD,
+            minimum=1,
+            maximum=10,
+        ),
+        web_circuit_seconds=_float_env(
+            source,
+            "GEO_MEASUREMENT_WEB_CIRCUIT_SECONDS",
+            DEFAULT_WEB_CIRCUIT_SECONDS,
+            minimum=1.0,
+        ),
     )
+
+
+def build_measurement_platform(
+    name: str,
+    settings: MeasurementSettings,
+    env: Mapping[str, str] | None = None,
+) -> ChatPlatform:
+    """构建单个测量平台；未知名称抛 ``ValueError``。
+
+    网页版会话的 Cookie/Token/签名只经环境变量注入，不进入数据库。
+    """
+    normalized = name.strip().lower()
+    if normalized == "doubao_web":
+        return DoubaoWebPlatform(
+            doubao_config_from_env(env, timeout=settings.timeout_seconds)
+        )
+    if normalized == "qwen_web":
+        return QwenWebPlatform(
+            qwen_config_from_env(env, timeout=settings.timeout_seconds)
+        )
+    if normalized not in PLATFORM_CLASSES:
+        raise ValueError(f"不支持的平台 {normalized!r}")
+    config: PlatformConfig = platform_config_from_env(
+        normalized, env, timeout=settings.timeout_seconds
+    )
+    return build_platform(config)
 
 
 def resolve_platforms(
@@ -144,12 +231,7 @@ def resolve_platforms(
         normalized = name.strip().lower()
         if normalized in ("", "local"):
             continue
-        if normalized not in PLATFORM_CLASSES:
-            raise ValueError(f"不支持的平台 {normalized!r}")
-        config: PlatformConfig = platform_config_from_env(
-            normalized, env, timeout=settings.timeout_seconds
-        )
-        platforms[normalized] = build_platform(config)
+        platforms[normalized] = build_measurement_platform(normalized, settings, env)
     return platforms
 
 
@@ -160,16 +242,21 @@ def platform_capabilities(
     """返回每个平台的可用状态；未配置时 ``configured=false`` 并给出原因。
 
     未显式指定且环境变量也没配置时，列出所有支持的平台（全部不可用），
-    方便调用方在没有 Key 时也能看到「缺什么」。
+    方便调用方在没有 Key 时也能看到「缺什么」。网页版平台额外标注
+    ``experimental`` / ``verified=false``（文档 §7 未验证项）。
     """
     settings = measurement_settings_from_env(env)
-    targets = names if names is not None else (settings.platforms or tuple(PLATFORM_CLASSES))
+    targets = (
+        names
+        if names is not None
+        else (settings.platforms or MEASUREMENT_PLATFORM_NAMES)
+    )
     result: list[dict] = []
     for name in targets:
         normalized = name.strip().lower()
         if normalized in ("", "local"):
             continue
-        if normalized not in PLATFORM_CLASSES:
+        if normalized not in MEASUREMENT_PLATFORM_NAMES:
             result.append(
                 {
                     "platform": normalized,
@@ -178,26 +265,27 @@ def platform_capabilities(
                     "model": None,
                     "base_url": "",
                     "reason": f"不支持的平台 {normalized!r}",
+                    "experimental": False,
+                    "verified": True,
                 }
             )
             continue
-        platform = build_platform(
-            platform_config_from_env(normalized, env, timeout=settings.timeout_seconds)
-        )
+        platform = build_measurement_platform(normalized, settings, env)
         configured = platform.available
-        reason = None
-        if not configured:
-            reason = getattr(platform, "reason", None) or (
-                f"{normalized} 缺少 GEO_{normalized.upper()}_API_KEY / _MODEL 配置"
-            )
+        reason = getattr(platform, "reason", None) or None
+        if not configured and not reason:
+            reason = f"{normalized} 缺少 GEO_{normalized.upper()}_API_KEY / _MODEL 配置"
         result.append(
             {
                 "platform": normalized,
-                "mode": MODE_EXTERNAL if configured else MODE_LOCAL,
+                "mode": platform.mode if configured else MODE_LOCAL,
                 "configured": configured,
                 "model": platform.model,
                 "base_url": platform.base_url,
                 "reason": reason,
+                "experimental": platform.experimental,
+                "verified": platform.verified,
             }
         )
     return result
+
