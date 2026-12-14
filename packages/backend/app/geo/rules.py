@@ -9,9 +9,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.geo.constants import (
+    AI_WEIGHT,
+    GRADE_A_THRESHOLD,
+    GRADE_B_THRESHOLD,
+    GRADE_C_THRESHOLD,
+    GRADE_S_THRESHOLD,
+    PROGRAMMATIC_WEIGHT,
+    RULES_VERSION,
+)
 from app.geo.features import ContentFeatures
 
-RULES_VERSION = "1.0.0"
 BASE_SCORE = 40
 
 DIMENSION_LABELS = {
@@ -255,13 +263,13 @@ _RULES: tuple[_Rule, ...] = (
 
 def grade_for(score: int) -> tuple[str, str]:
     """README §5.5 评分等级映射。"""
-    if score >= 85:
+    if score >= GRADE_S_THRESHOLD:
         return "S", "优秀，可直接发布"
-    if score >= 70:
+    if score >= GRADE_A_THRESHOLD:
         return "A", "良好，建议微调"
-    if score >= 55:
+    if score >= GRADE_B_THRESHOLD:
         return "B", "一般，需要优化"
-    if score >= 40:
+    if score >= GRADE_C_THRESHOLD:
         return "C", "较差，建议重写"
     return "D", "不合格"
 
@@ -468,5 +476,5 @@ def combine_scores(programmatic_score: int, ai_score: int | None) -> tuple[int, 
     """
     if ai_score is None:
         return programmatic_score, 1.0, 0.0
-    final = round(programmatic_score * 0.4 + ai_score * 0.6)
-    return max(0, min(100, final)), 0.4, 0.6
+    final = round(programmatic_score * PROGRAMMATIC_WEIGHT + ai_score * AI_WEIGHT)
+    return max(0, min(100, final)), PROGRAMMATIC_WEIGHT, AI_WEIGHT

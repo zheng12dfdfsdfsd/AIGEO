@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.geo.constants import LONG_PARAGRAPH_WORDS
 from app.geo.text import (
     avg_sentence_length,
     count_faq_markers,
@@ -108,6 +109,7 @@ class ContentFeatures:
     long_paragraph_ratio: float
     image_alt_ratio: float
     percent_mentions: int
+    external_links: list[str] = field(default_factory=list)
     headings: list[Heading] = field(default_factory=list)
 
 
@@ -129,7 +131,9 @@ def extract_features(page: PageContent, daf_max_length: int = 300) -> ContentFea
         if any(word in page.text for word in words)
     ]
 
-    long_paragraphs = sum(1 for item in effective if count_text(item).word_count > 150)
+    long_paragraphs = sum(
+        1 for item in effective if count_text(item).word_count > LONG_PARAGRAPH_WORDS
+    )
     alt_ratio = (
         round(page.image_with_alt_count / page.image_count, 3) if page.image_count else 1.0
     )
@@ -174,5 +178,6 @@ def extract_features(page: PageContent, daf_max_length: int = 300) -> ContentFea
         ),
         image_alt_ratio=alt_ratio,
         percent_mentions=percent_count,
+        external_links=page.external_links,
         headings=page.headings,
     )
