@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.3.1 安全加固（统一脱敏、测量幂等、SSE partial、健康写探针、窄屏打磨）
-> 契约版本：API `v1` / OpenAPI `1.3.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 状态：v1.4.0 收录复检与定时监测（定时任务、变化告警、JSON-LD/sitemap 生成）
+> 契约版本：API `v1` / OpenAPI `1.4.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -34,13 +34,15 @@
 - 收录文件生成与校验（llms.txt / sitemap.xml / robots.txt）；
 - 九种方法覆盖度诊断、PWC 引用加权、规则式改写管线与评测集；
 - 多平台适配器（Perplexity / 豆包 / Kimi / OpenAI 兼容）与无 Key 降级；
-- 前端报告、趋势、收录、批量四个页面。
+- 定时任务闭环：收录定时复检、问题集定时监测（无 Key 记为 skipped）、变化告警与已读；
+- 收录复检历史、JSON-LD 生成、sitemap 同源抓取；
+- 前端报告、趋势、收录、批量四个页面，以及测量页面。
 
 ### 1.4 仍未做
 
 - 真实平台调用需要 Key，默认只跑本地规则；
-- 站点级多页爬取、sitemap 解析、索引提交；
-- 定时排名监测与告警、账号体系；
+- 站点级多页爬取、索引提交；
+- 账号体系；
 - LLM 生成式改写与人工审核发布流。
 
 ---
@@ -254,6 +256,21 @@ AIGEO/
 | GET | `/api/v1/metrics/queue` | 队列与 Worker 指标 | 200 |
 | POST | `/api/v1/indexing/generate` | 生成三类收录文件内容 | 200 |
 | POST | `/api/v1/indexing/validate` | 校验站点收录文件可访问性与格式 | 200 |
+| POST | `/api/v1/indexing/json-ld` | 抓取页面生成 JSON-LD 片段 | 200 |
+| POST | `/api/v1/indexing/sitemap` | 同源抓取生成 sitemap.xml | 200 |
+| POST | `/api/v1/indexing/recheck` | 立即复检并落一条历史 | 201 |
+| GET | `/api/v1/indexing/checks` | 收录复检历史（按站点过滤） | 200 |
+| GET | `/api/v1/indexing/checks/{checkId}` | 复检详情 | 200 / 404 |
+| POST | `/api/v1/schedules` | 创建定时任务（收录复检 / 问题集监测） | 201 |
+| GET | `/api/v1/schedules` | 定时任务列表 | 200 |
+| GET | `/api/v1/schedules/{id}` | 定时任务详情 | 200 / 404 |
+| PATCH | `/api/v1/schedules/{id}` | 调整周期、开关或参数 | 200 / 404 |
+| DELETE | `/api/v1/schedules/{id}` | 删除任务与执行历史 | 204 / 404 |
+| POST | `/api/v1/schedules/{id}/run` | 立即执行一次 | 200 / 404 |
+| GET | `/api/v1/schedules/{id}/runs` | 执行历史 | 200 / 404 |
+| GET | `/api/v1/alerts` | 告警列表（未读/类型过滤） | 200 |
+| POST | `/api/v1/alerts/{id}/read` | 单条告警已读 | 200 / 404 |
+| POST | `/api/v1/alerts/read-all` | 全部告警已读 | 200 |
 | GET | `/api/v1/measurement/platforms` | 测量平台可用性（无 Key 时 configured=false） | 200 |
 | POST | `/api/v1/measurement/question-sets` | 创建问题集 | 201 |
 | GET | `/api/v1/measurement/question-sets` | 问题集列表 | 200 |
@@ -344,9 +361,17 @@ AIGEO/
 - `measurement_runs`：快照 × 平台运行状态、模型、聚合指标与错误；
 - `measurement_answers`：回答原文、引用、PWC/提及/排名等分析结果。
 
+**收录与调度表**（迁移 `20261215_0004` / `0005`）：
+
+- `indexing_checks`：每次收录复检的文件/页面快照、状态与来源（manual/scheduled）；
+- `scheduled_tasks`：`kind`（indexing_recheck / measurement_monitor）、`target` JSON、周期、下次执行与租约；
+- `scheduled_task_runs`：每次执行的状态、快照/复检 ID、明细与错误；
+- `alerts`：变化告警（类型、级别、实体、结构化变化与已读时间）；
+- `health_probes`：健康检查写探针。
+
 建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
-`0001_initial → 0002_job_lease → 0003_measurement`；`init_db()` 与 Docker `migrate`
-服务都执行 `upgrade head`，空库与已迁移库可重复执行。
+`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule`；
+`init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
 
@@ -530,7 +555,7 @@ make contract
 - P1：生成与校验已实现（`/indexing/generate`、`/indexing/validate`），JSON-LD 生成器与索引提交未做；
 - P2：四种 API 平台适配器 + 本地降级、引用抽取与 PWC 已实现；问题集、快照、报告矩阵、人工粘贴回答与前端测量页面已落地；豆包/千问网页版会话适配器为 experimental，签名需从浏览器注入，未在真实账号验证；
 - P3：规则式改写管线与 21 条评测集已完成，LLM 改写与人工审核流未做；
-- P4：趋势页基于诊断记录聚合已可用，定时快照与告警未做；
+- P4：定时任务已落地（收录复检、问题集监测），告警生成/已读可用；趋势页仍基于诊断记录聚合，独立趋势快照表未做；
 - P5：Alembic 迁移已落地，静态化与分布式限速未做。
 
 ---
@@ -555,5 +580,5 @@ make contract
 4. 关键词密度是启发式 2-gram，仅展示不评分；
 5. 进程内限速，多 Worker 需外部化（Redis 或 DB 令牌）；
 6. Docker Compose 需 Docker 24+；当前开发沙箱未安装 Docker，Compose 文件未在该环境实际拉起（本地无容器链路已完整验证）；
-7. 趋势页当前基于 `audits` 列表与详情做同站点聚合，尚无独立快照表与定时任务；
+7. 趋势页当前基于 `audits` 列表与详情做同站点聚合；定时任务与告警已独立落地，但趋势聚合尚未改用测量快照；
 8. 改写 Pipeline 为规则式（抽取式 FAQ/DAF/列表化），未接入 LLM 生成与人工审核流。
