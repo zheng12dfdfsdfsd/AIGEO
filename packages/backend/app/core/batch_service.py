@@ -1,4 +1,4 @@
-"""批量诊断：入队、进度派生与契约序列化。"""
+"""批量诊断：逐条校验入队、进度派生与契约序列化。"""
 
 from __future__ import annotations
 
@@ -9,26 +9,39 @@ from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event, as_utc, serialize_summary
 from app.core.urls import normalize_url
+from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit, BatchJob
-from app.schemas.batch import BatchDetail, BatchSummary
+from app.schemas.batch import BatchDetail, BatchRejectedItem, BatchSummary
 
 
-def create_batch(session: Session, urls: list[str], max_concurrency: int) -> BatchJob:
-    """同批次内按规范化 URL 去重；任一 URL 非法时整体失败（事务回滚）。"""
-    unique: list[tuple[str, str]] = []
-    seen: set[str] = set()
+def create_batch(
+    session: Session, urls: list[str], max_concurrency: int
+) -> tuple[BatchJob | None, list[BatchRejectedItem]]:
+    """逐条校验 URL：非法条目返回失败原因，合法条目去重后入队。
+
+    全部非法时不创建批次，返回 ``None`` 与失败清单。
+    """
+    unique: dict[str, str] = {}
+    rejected: list[BatchRejectedItem] = []
     for raw in urls:
-        normalized = normalize_url(raw).url
-        if normalized in seen:
+        value = raw.strip()
+        try:
+            normalized = normalize_url(value).url
+        except InvalidUrlError as exc:
+            rejected.append(
+                BatchRejectedItem(url=value, code=exc.code, message=exc.message)
+            )
             continue
-        seen.add(normalized)
-        unique.append((raw.strip(), normalized))
+        unique.setdefault(normalized, value)
+
+    if not unique:
+        return None, rejected
 
     batch = BatchJob(id=str(uuid.uuid4()), max_concurrency=max_concurrency)
     session.add(batch)
     session.flush()
 
-    for raw, normalized in unique:
+    for normalized, raw in unique.items():
         audit = Audit(
             id=str(uuid.uuid4()),
             url=raw,
@@ -40,7 +53,7 @@ def create_batch(session: Session, urls: list[str], max_concurrency: int) -> Bat
         session.add(audit)
         add_event(session, audit, stage="queued", status="queued", message="批量任务已入队")
     session.flush()
-    return batch
+    return batch, rejected
 
 
 def get_batch(session: Session, batch_id: str) -> BatchJob | None:

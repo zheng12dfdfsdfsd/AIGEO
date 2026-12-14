@@ -26,7 +26,7 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     } <= tables
 
     audit_columns = {column["name"] for column in inspector.get_columns("audits")}
-    assert {"batch_id", "retry_count", "next_attempt_at"} <= audit_columns
+    assert {"batch_id", "retry_count", "next_attempt_at", "lease_expires_at"} <= audit_columns
     assert {index["name"] for index in inspector.get_indexes("audits")} >= {
         "ix_audits_status_next_attempt",
         "ix_audits_batch_id",

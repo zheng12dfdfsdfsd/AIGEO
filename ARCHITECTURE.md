@@ -247,7 +247,7 @@ AIGEO/
 | GET | `/api/v1/audits` | 最近任务列表（`limit` 1-100） | 200 |
 | GET | `/api/v1/audits/{auditId}` | 任务详情与结果 | 200 / 404 |
 | POST | `/api/v1/audits/{auditId}/retry` | 重新入队失败任务 | 202 / 409 |
-| POST | `/api/v1/batches` | 创建批量诊断（同批 URL 去重，并发受控） | 202 + `Location` |
+| POST | `/api/v1/batches` | 创建批量诊断（逐条校验 URL，合法条目去重入队，非法条目返回原因） | 202 + `Location`；全部非法 422 |
 | GET | `/api/v1/batches/{batchId}` | 批量进度与成员任务 | 200 / 404 |
 | GET | `/api/v1/metrics/queue` | 队列与 Worker 指标 | 200 |
 | POST | `/api/v1/indexing/generate` | 生成三类收录文件内容 | 200 |
@@ -289,7 +289,8 @@ AIGEO/
 - `scoring.issues`：问题清单，`points_lost` 为 0 的结构性问题只提示不扣分；
 - `scoring.scoring_version`：算法版本（方法诊断/PWC/改写），当前 `1.1.0`；
 - `scoring.methods`：README §2 九种方法的覆盖度、风险标记与证据，属于诊断指标，不进入最终分；
-- `result` 仅在 `succeeded` 时非空；失败时通过 `error.code/message` 展示。
+- `result` 仅在 `succeeded` 时非空；失败时通过 `error.code/message` 展示；
+- `batches` 创建响应中的 `rejected`：逐条列出未入队 URL、错误码与原因；合法条目仍按 202 入队，全部非法时返回 422。
 
 ### 7.5 三人并行开发约定
 
@@ -316,7 +317,7 @@ AIGEO/
 | `result` | JSON | 完整 `AuditResult`（契约结构） |
 | `error_code` / `error_message` | varchar / text | 失败原因 |
 | `attempts` / `retry_count` / `next_attempt_at` | int / timestamp | 重试控制 |
-| `locked_by` / `locked_at` | varchar / timestamp | 抢占与崩溃恢复 |
+| `locked_by` / `locked_at` / `lease_expires_at` | varchar / timestamp | 抢占、租约与崩溃接管 |
 | `batch_id` | uuid | 所属批量任务，可空（单任务为 NULL） |
 | `created_at` / `started_at` / `finished_at` / `updated_at` | timestamp | 时间线 |
 
@@ -337,10 +338,10 @@ queued ──claim──▶ running ──成功──▶ succeeded
    ▲                 │
    │                 ├─ 可重试错误 & attempts < max ──▶ queued（next_attempt_at 退避）
    │                 └─ 不可重试 / 重试耗尽 ──────────▶ failed
-   └──────── recover_stale_jobs（Worker 崩溃，locked_at 超时）────────┘
+   └──────── recover_stale_jobs（租约过期：Worker 崩溃且不再续租）────────┘
 ```
 
-约束：`attempts` 在每次抢占时 +1；`started_at` 只在首次执行时写入；`finished_at` 只在终态写入。
+约束：`attempts` 在每次抢占时 +1；`started_at` 只在首次执行时写入；`finished_at` 只在终态写入；`lease_expires_at` 由存活的 Worker 周期续期，执行时间超过阈值不会被误回收。
 
 ### 8.3 为什么结果用 JSON
 
@@ -395,7 +396,7 @@ queued ──claim──▶ running ──成功──▶ succeeded
 | 项目 | 当前实现 |
 |---|---|
 | User-Agent | `AIGEOBot/0.1 (+仓库地址; audit-bot)`，可用环境变量覆盖 |
-| robots | `protego` 解析；2xx 按规则；401/403 禁止；其他 4xx 视为允许；5xx/超时默认禁止（可配置放行）；缓存 10 分钟；读取 `Crawl-delay` 并与全局限速取较大值 |
+| robots | `protego` 解析；2xx 按规则；401/403 禁止；其他 4xx 视为允许；5xx/超时默认禁止（可配置放行）；缓存规则集 10 分钟，每次请求按完整 URL 判定；读取 `Crawl-delay` 并与全局限速取较大值 |
 | 限速 | 进程内按 host 串行，最小间隔默认 1s；单 Worker 部署下有效 |
 | 超时 | 默认 15s（robots 最多 5s），连接超时 5s |
 | 重试 | 抓取层：429/5xx/超时/网络错误，指数退避 + 抖动，默认最多 2 次；任务层：可重试错误重新入队，默认最多 3 次尝试 |

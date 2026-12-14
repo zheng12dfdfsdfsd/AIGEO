@@ -4,11 +4,19 @@ from __future__ import annotations
 
 
 class CrawlError(Exception):
-    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        status_code: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.retryable = retryable
+        self.status_code = status_code
 
 
 class InvalidUrlError(CrawlError):
@@ -38,8 +46,8 @@ class FetchHttpError(CrawlError):
             "FETCH_HTTP_ERROR",
             message or f"目标站点返回 HTTP {status_code}",
             retryable=retryable,
+            status_code=status_code,
         )
-        self.status_code = status_code
 
 
 class UnsupportedContentTypeError(CrawlError):

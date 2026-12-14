@@ -11,24 +11,26 @@ import time
 
 from app.config import Settings, get_settings
 from app.core.pipeline import AuditPipeline
-from app.core.queue import claim_next, heartbeat, recover_stale_jobs
+from app.core.queue import claim_next, heartbeat, recover_stale_jobs, renew_leases
 from app.db.session import init_db, session_scope
 
 logger = logging.getLogger(__name__)
 
 
 async def _maintenance(settings: Settings, worker_id: str, stop: asyncio.Event) -> None:
-    interval = max(5.0, settings.worker_poll_interval_seconds)
+    # 续租频率至少是租约时长的 1/3，保证存活 Worker 的任务不会过期
+    interval = max(1.0, min(5.0, settings.worker_job_lease_seconds / 3))
     last_recover = 0.0
     while not stop.is_set():
         try:
             with session_scope() as session:
                 heartbeat(session, worker_id, "running")
+                renew_leases(session, worker_id, settings.worker_job_lease_seconds)
                 now = time.monotonic()
                 if now - last_recover >= settings.worker_recover_interval_seconds:
                     recover_stale_jobs(
                         session,
-                        settings.worker_job_stale_seconds,
+                        settings.worker_job_lease_seconds,
                         settings.worker_max_attempts,
                     )
                     last_recover = now
@@ -46,7 +48,9 @@ async def _consumer(
     while not stop.is_set():
         try:
             with session_scope() as session:
-                audit_id = claim_next(session, worker_id)
+                audit_id = claim_next(
+                    session, worker_id, settings.worker_job_lease_seconds
+                )
             if audit_id is None:
                 await asyncio.sleep(settings.worker_poll_interval_seconds)
                 continue

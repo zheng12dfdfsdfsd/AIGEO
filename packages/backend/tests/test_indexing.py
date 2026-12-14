@@ -104,6 +104,19 @@ def test_validate_api_checks_all_files(client, sample_site: str) -> None:
         assert item["error_code"] is None
 
 
+def test_validate_api_reports_actual_status_code(client, gone_site: str) -> None:
+    response = client.post(
+        "/api/v1/indexing/validate", json={"site_url": gone_site}
+    )
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert len(results) == 3
+    for item in results:
+        assert item["accessible"] is False
+        assert item["status_code"] == 404
+        assert item["error_code"] == "FETCH_HTTP_ERROR"
+
+
 def test_text_fetcher_timeout(sample_site: str) -> None:
     settings = Settings(
         crawler_allow_private_hosts=True,

@@ -220,7 +220,7 @@ paths:
     post:
       tags: [batches]
       operationId: createBatch
-      summary: 创建批量诊断任务（同批次按规范化 URL 去重，并发受控）
+      summary: 创建批量诊断任务（逐条校验 URL，合法条目入队，非法条目返回原因）
       requestBody:
         required: true
         content:
@@ -229,7 +229,7 @@ paths:
               $ref: "#/components/schemas/BatchCreateRequest"
       responses:
         "202":
-          description: 批量任务已入队
+          description: 批量任务已入队，rejected 列出未入队的非法条目
           headers:
             Location:
               schema:
@@ -238,7 +238,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BatchSummary"
+                $ref: "#/components/schemas/BatchCreateResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "422":
@@ -1447,6 +1447,32 @@ components:
         finished_at:
           type: [string, "null"]
           format: date-time
+
+    BatchRejectedItem:
+      type: object
+      required: [url, code, message]
+      properties:
+        url:
+          type: string
+          description: 被拒绝的原始输入
+        code:
+          type: string
+          description: 失败错误码，例如 INVALID_URL
+        message:
+          type: string
+          description: 该条目的失败原因
+
+    BatchCreateResponse:
+      allOf:
+        - $ref: "#/components/schemas/BatchSummary"
+        - type: object
+          required: [rejected]
+          properties:
+            rejected:
+              type: array
+              description: 未入队的非法条目及逐条失败原因
+              items:
+                $ref: "#/components/schemas/BatchRejectedItem"
 
     BatchDetail:
       allOf:

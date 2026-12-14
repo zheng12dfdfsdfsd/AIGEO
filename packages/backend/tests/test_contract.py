@@ -55,6 +55,8 @@ def _properties(spec: dict, name: str) -> set[str]:
         (models.ErrorResponse, "ErrorResponse"),
         (batch.BatchCreateRequest, "BatchCreateRequest"),
         (batch.BatchSummary, "BatchSummary"),
+        (batch.BatchRejectedItem, "BatchRejectedItem"),
+        (batch.BatchCreateResponse, "BatchCreateResponse"),
         (batch.BatchDetail, "BatchDetail"),
         (metrics.QueueMetricsResponse, "QueueMetricsResponse"),
         (indexing.IndexingPage, "IndexingPage"),

@@ -6,6 +6,9 @@
 - 其他 4xx（robots.txt 不存在）：视为允许；
 - 5xx / 超时 / 网络错误：视为禁止（可通过配置放开）；
 - 配置关闭时跳过检查。
+
+缓存以 origin 为键，但只存解析后的规则集；每次请求用完整 URL 重新判定，
+避免把首次目标路径的结论套用到同源其他路径（尤其是长生命周期进程）。
 """
 
 from __future__ import annotations
@@ -48,16 +51,40 @@ class RobotsDecision:
         }
 
 
-@dataclass
-class _CacheEntry:
+@dataclass(frozen=True)
+class _Ruleset:
+    """某个 origin 的 robots.txt 规则集，可对任意同源 URL 判定。"""
+
     expires_at: float
-    decision: RobotsDecision
+    status: str
+    robots_url: str
+    reason: str
+    parser: Protego | None = None
+    crawl_delay: float | None = None
+
+    def decide(self, url: str) -> RobotsDecision:
+        if self.parser is None:
+            return RobotsDecision(
+                self.status == "allowed",
+                self.status,
+                self.robots_url,
+                self.reason,
+                self.crawl_delay,
+            )
+        allowed = self.parser.can_fetch(url, _UA_TOKEN)
+        return RobotsDecision(
+            allowed,
+            "allowed" if allowed else "disallowed",
+            self.robots_url,
+            "robots.txt 允许抓取" if allowed else f"robots.txt 禁止 {url}",
+            self.crawl_delay,
+        )
 
 
 class RobotsPolicy:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._cache: dict[str, _CacheEntry] = {}
+        self._cache: dict[str, _Ruleset] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._guard = asyncio.Lock()
 
@@ -67,24 +94,39 @@ class RobotsPolicy:
 
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
-        now = time.monotonic()
         cached = self._cache.get(origin)
-        if cached and cached.expires_at > now:
-            return cached.decision
+        if cached and cached.expires_at > time.monotonic():
+            return cached.decide(url)
 
         async with self._guard:
             lock = self._locks.setdefault(origin, asyncio.Lock())
         async with lock:
             cached = self._cache.get(origin)
             if cached and cached.expires_at > time.monotonic():
-                return cached.decision
-            decision = await self._fetch_and_parse(origin, url)
-            self._cache[origin] = _CacheEntry(
-                expires_at=time.monotonic() + _CACHE_TTL_SECONDS, decision=decision
-            )
-            return decision
+                return cached.decide(url)
+            ruleset = await self._load_ruleset(origin)
+            self._cache[origin] = ruleset
+            return ruleset.decide(url)
 
-    async def _fetch_and_parse(self, origin: str, target_url: str) -> RobotsDecision:
+    def _ruleset(
+        self,
+        robots_url: str,
+        status: str,
+        reason: str,
+        *,
+        parser: Protego | None = None,
+        crawl_delay: float | None = None,
+    ) -> _Ruleset:
+        return _Ruleset(
+            expires_at=time.monotonic() + _CACHE_TTL_SECONDS,
+            status=status,
+            robots_url=robots_url,
+            reason=reason,
+            parser=parser,
+            crawl_delay=crawl_delay,
+        )
+
+    async def _load_ruleset(self, origin: str) -> _Ruleset:
         robots_url = f"{origin}/robots.txt"
         timeout = min(5.0, self._settings.crawler_timeout_seconds)
         headers = {"User-Agent": self._settings.crawler_user_agent, "Accept": "text/plain,*/*"}
@@ -141,33 +183,26 @@ class RobotsPolicy:
             return self._on_unavailable(robots_url, f"robots.txt 不可达：{exc.__class__.__name__}")
 
         if status_code in (401, 403):
-            return RobotsDecision(
-                False,
-                "disallowed",
-                robots_url,
-                f"robots.txt 返回 {status_code}",
-            )
+            return self._ruleset(robots_url, "disallowed", f"robots.txt 返回 {status_code}")
         if status_code >= 500:
             return self._on_unavailable(robots_url, f"robots.txt 返回 HTTP {status_code}")
         if 400 <= status_code < 500:
-            return RobotsDecision(True, "allowed", robots_url, "robots.txt 不存在，视为允许")
+            return self._ruleset(robots_url, "allowed", "robots.txt 不存在，视为允许")
         if status_code >= 300:
             return self._on_unavailable(robots_url, f"robots.txt 返回异常状态 {status_code}")
 
         parser = Protego.parse(body)
-        allowed = parser.can_fetch(target_url, _UA_TOKEN)
         delay = parser.crawl_delay(_UA_TOKEN)
-        crawl_delay = float(delay) if delay else None
-        reason = "robots.txt 允许抓取" if allowed else f"robots.txt 禁止 {target_url}"
-        return RobotsDecision(
-            allowed,
-            "allowed" if allowed else "disallowed",
+        return self._ruleset(
             robots_url,
-            reason,
-            crawl_delay,
+            "allowed",
+            "robots.txt 允许抓取",
+            parser=parser,
+            crawl_delay=float(delay) if delay else None,
         )
 
-    def _on_unavailable(self, robots_url: str, reason: str) -> RobotsDecision:
+    def _on_unavailable(self, robots_url: str, reason: str) -> _Ruleset:
         allowed = self._settings.crawler_robots_allow_on_error
-        status = "allowed" if allowed else "unavailable"
-        return RobotsDecision(allowed, status, robots_url, reason)
+        return self._ruleset(
+            robots_url, "allowed" if allowed else "unavailable", reason
+        )

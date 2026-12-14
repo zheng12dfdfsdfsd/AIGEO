@@ -7,7 +7,7 @@ import logging
 import random
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import httpx
 
@@ -46,11 +46,6 @@ class FetchResult:
     robots: RobotsDecision | None = None
 
 
-def _origin_of(url: str) -> str:
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
-
-
 class PageFetcher:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -62,21 +57,12 @@ class PageFetcher:
         # 先做 SSRF 校验，再进行 robots.txt 抓取，避免通过 robots 请求访问内网
         await ensure_public_host(target.host, self._settings.crawler_allow_private_hosts)
 
-        robots: dict[str, RobotsDecision] = {}
-        origin = _origin_of(target.url)
-        initial_robots = await self._robots.check(target.url)
-        robots[origin] = initial_robots
-        if not initial_robots.allowed:
-            raise RobotsDeniedError(
-                f"{initial_robots.reason}（{initial_robots.robots_url or 'robots.txt'}）"
-            )
-
         attempts_allowed = self._settings.crawler_max_retries + 1
         last_error: CrawlError | None = None
         for attempt in range(1, attempts_allowed + 1):
             started = time.monotonic()
             try:
-                return await self._fetch_with_redirects(target.url, attempt, started, robots)
+                return await self._fetch_with_redirects(target.url, attempt, started)
             except httpx.TimeoutException as exc:
                 last_error = FetchTimeoutError("抓取超时")
                 last_error.__cause__ = exc
@@ -105,7 +91,6 @@ class PageFetcher:
         target: str,
         attempt: int,
         started: float,
-        robots_cache: dict[str, RobotsDecision],
     ) -> FetchResult:
         current = target
         redirect_chain: list[str] = []
@@ -123,13 +108,11 @@ class PageFetcher:
                     normalized.host, self._settings.crawler_allow_private_hosts
                 )
 
-                origin = _origin_of(normalized.url)
-                decision = robots_cache.get(origin)
-                if decision is None:
-                    decision = await self._robots.check(normalized.url)
-                    robots_cache[origin] = decision
+                decision = await self._robots.check(normalized.url)
                 if not decision.allowed:
-                    raise RobotsDeniedError(decision.reason)
+                    raise RobotsDeniedError(
+                        f"{decision.reason}（{decision.robots_url or 'robots.txt'}）"
+                    )
 
                 interval = max(
                     self._settings.crawler_host_min_interval_seconds, decision.crawl_delay or 0.0

@@ -1,11 +1,11 @@
-"""数据库任务队列：抢占、失败重排、崩溃恢复与心跳。"""
+"""数据库任务队列：抢占、租约续期、失败重排与崩溃接管。"""
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event
@@ -42,9 +42,10 @@ def _claimable_batch_ids(session: Session, candidates: list[Audit]) -> set[str]:
     }
 
 
-def claim_next(session: Session, worker_id: str) -> str | None:
-    """原子抢占一个待执行任务。批量任务按批次并发上限过滤。"""
+def claim_next(session: Session, worker_id: str, lease_seconds: float) -> str | None:
+    """原子抢占一个待执行任务，并写入租约。批量任务按批次并发上限过滤。"""
     now = _now()
+    lease_expires_at = now + timedelta(seconds=lease_seconds)
     candidates = list(
         session.scalars(
             select(Audit)
@@ -72,6 +73,7 @@ def claim_next(session: Session, worker_id: str) -> str | None:
                 stage="crawl",
                 locked_by=worker_id,
                 locked_at=now,
+                lease_expires_at=lease_expires_at,
                 started_at=candidate.started_at or now,
                 attempts=candidate.attempts + 1,
                 next_attempt_at=None,
@@ -87,39 +89,77 @@ def claim_next(session: Session, worker_id: str) -> str | None:
     return None
 
 
-def recover_stale_jobs(
-    session: Session, stale_seconds: float, max_attempts: int
-) -> int:
-    """Worker 崩溃后回收长时间处于 running 的任务。"""
-    cutoff = _now() - timedelta(seconds=stale_seconds)
-    stale = list(
-        session.scalars(
-            select(Audit).where(Audit.status == "running", Audit.locked_at < cutoff)
-        ).all()
+def renew_leases(session: Session, worker_id: str, lease_seconds: float) -> int:
+    """为当前 Worker 仍在执行的任务续租，避免长任务被误判为中断。"""
+    result = session.execute(
+        update(Audit)
+        .where(Audit.status == "running", Audit.locked_by == worker_id)
+        .values(lease_expires_at=_now() + timedelta(seconds=lease_seconds))
     )
+    session.commit()
+    return int(result.rowcount or 0)
+
+
+def recover_stale_jobs(session: Session, lease_seconds: float, max_attempts: int) -> int:
+    """接管租约过期的任务：只在 Worker 崩溃且不再续租后触发。
+
+    每条接管都用「status=running 且租约未变」做条件更新，
+    避免与并发抢占交错导致任务被重复执行。
+    """
     now = _now()
+    legacy_cutoff = now - timedelta(seconds=lease_seconds)
+    expired = or_(
+        and_(Audit.lease_expires_at.is_not(None), Audit.lease_expires_at < now),
+        # 历史数据没有租约字段时，退回按最后锁定时间判断
+        and_(Audit.lease_expires_at.is_(None), Audit.locked_at < legacy_cutoff),
+    )
+    stale = list(
+        session.scalars(select(Audit).where(Audit.status == "running", expired)).all()
+    )
+    recovered = 0
     for audit in stale:
         if audit.attempts < max_attempts:
-            audit.status = "queued"
-            audit.stage = "queued"
-            audit.next_attempt_at = now
-            audit.locked_by = None
-            audit.locked_at = None
-            audit.retry_count += 1
-            message = f"检测到执行超时（attempt {audit.attempts}），已重新排队"
+            values = {
+                "status": "queued",
+                "stage": "queued",
+                "next_attempt_at": now,
+                "locked_by": None,
+                "locked_at": None,
+                "lease_expires_at": None,
+                "retry_count": Audit.retry_count + 1,
+            }
+            status = "queued"
+            message = f"任务租约过期（attempt {audit.attempts}），已重新排队"
         else:
-            audit.status = "failed"
-            audit.error_code = "WORKER_LOST"
-            audit.error_message = "执行器异常退出，且已达最大重试次数"
-            audit.finished_at = now
-            audit.locked_by = None
-            audit.locked_at = None
+            values = {
+                "status": "failed",
+                "error_code": "WORKER_LOST",
+                "error_message": "执行器异常退出，且已达最大重试次数",
+                "finished_at": now,
+                "locked_by": None,
+                "locked_at": None,
+                "lease_expires_at": None,
+            }
+            status = "failed"
             message = "执行器异常退出，任务终止"
-        add_event(session, audit, stage=audit.stage, status=audit.status, message=message)
-    if stale:
+
+        result = session.execute(
+            update(Audit)
+            .where(
+                Audit.id == audit.id,
+                Audit.status == "running",
+                Audit.lease_expires_at.is_not_distinct_from(audit.lease_expires_at),
+            )
+            .values(**values)
+        )
+        if result.rowcount != 1:
+            continue
+        add_event(session, audit, stage=audit.stage, status=status, message=message)
+        recovered += 1
+    if recovered:
         session.commit()
-        logger.warning("回收 %s 个超时任务", len(stale))
-    return len(stale)
+        logger.warning("接管 %s 个租约过期任务", recovered)
+    return recovered
 
 
 def heartbeat(session: Session, worker_id: str, status: str) -> None:

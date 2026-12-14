@@ -73,6 +73,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/article")
             self.end_headers()
+        elif self.path == "/redirect-blocked":
+            self.send_response(302)
+            self.send_header("Location", "/blocked")
+            self.end_headers()
         elif self.path == "/big":
             self._send("text/html; charset=utf-8", "x" * (3 * 1024 * 1024))
         elif self.path == "/error":
@@ -100,6 +104,27 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture(scope="session")
 def sample_site() -> str:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    yield f"http://{host}:{port}"
+    server.shutdown()
+    thread.join(timeout=5)
+
+
+class _NotFoundHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args) -> None:
+        return
+
+
+@pytest.fixture(scope="session")
+def gone_site() -> str:
+    """所有路径都返回 404 的站点，用于收录校验状态码测试。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _NotFoundHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address[:2]

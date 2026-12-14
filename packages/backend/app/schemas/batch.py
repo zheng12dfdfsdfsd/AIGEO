@@ -31,5 +31,15 @@ class BatchSummary(BaseModel):
     finished_at: datetime | None
 
 
+class BatchRejectedItem(BaseModel):
+    url: str
+    code: str
+    message: str
+
+
+class BatchCreateResponse(BatchSummary):
+    rejected: list[BatchRejectedItem]
+
+
 class BatchDetail(BatchSummary):
     items: list[AuditSummary]

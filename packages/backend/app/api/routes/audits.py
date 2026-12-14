@@ -103,6 +103,7 @@ def retry_audit(audit_id: str, response: Response) -> AuditSummary:
         audit.next_attempt_at = None
         audit.locked_by = None
         audit.locked_at = None
+        audit.lease_expires_at = None
         audit.finished_at = None
         add_event(
             session,

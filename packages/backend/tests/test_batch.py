@@ -32,6 +32,7 @@ def test_create_batch_deduplicates_urls(client, sample_site: str) -> None:
     assert body["queued"] == 2
     assert body["completed"] == 0
     assert body["status"] == "queued"
+    assert body["rejected"] == []
     assert response.headers["location"].endswith(body["id"])
 
     detail = client.get(f"/api/v1/batches/{body['id']}").json()
@@ -59,10 +60,33 @@ def test_batch_progress_reports_partial_success(client, sample_site: str) -> Non
     assert failed[0]["error"]["code"] == "ROBOTS_DISALLOWED"
 
 
-def test_batch_rejects_invalid_url_atomically(client, sample_site: str) -> None:
+def test_batch_validates_each_url_and_enqueues_valid_ones(client, sample_site: str) -> None:
     response = client.post(
         "/api/v1/batches",
-        json={"urls": [f"{sample_site}/article", "ftp://example.com/file"]},
+        json={
+            "urls": [
+                f"{sample_site}/article",
+                "ftp://example.com/file",
+                f"{sample_site}/thin",
+            ]
+        },
+    )
+    assert response.status_code == 202
+    body = response.json()
+    assert body["total"] == 2
+    assert body["queued"] == 2
+    assert len(body["rejected"]) == 1
+    assert body["rejected"][0]["url"] == "ftp://example.com/file"
+    assert body["rejected"][0]["code"] == "INVALID_URL"
+    assert body["rejected"][0]["message"]
+    # 合法条目照常入队，不因单条非法而整批回滚
+    assert client.get("/api/v1/audits?limit=100").json()["total"] == 2
+
+
+def test_batch_all_invalid_urls_return_422(client) -> None:
+    response = client.post(
+        "/api/v1/batches",
+        json={"urls": ["ftp://example.com/file", "not a url"]},
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_URL"
@@ -77,15 +101,19 @@ def test_batch_rejects_empty_urls(client) -> None:
 
 def test_batch_concurrency_is_capped(fresh_db, sample_site: str) -> None:
     with session_scope() as session:
-        batch = create_batch(session, [f"{sample_site}/article", f"{sample_site}/thin"], 1)
+        batch, rejected = create_batch(
+            session, [f"{sample_site}/article", f"{sample_site}/thin"], 1
+        )
+    assert batch is not None
+    assert rejected == []
 
     with session_scope() as session:
-        first = claim_next(session, "worker-1")
+        first = claim_next(session, "worker-1", 120)
     assert first is not None
 
     # 批次配额已用满：同批次第二个任务不能被抢占
     with session_scope() as session:
-        assert claim_next(session, "worker-2") is None
+        assert claim_next(session, "worker-2", 120) is None
 
     with session_scope() as session:
         audit = session.get(Audit, first)
@@ -93,7 +121,7 @@ def test_batch_concurrency_is_capped(fresh_db, sample_site: str) -> None:
         audit.stage = "done"
 
     with session_scope() as session:
-        second = claim_next(session, "worker-2")
+        second = claim_next(session, "worker-2", 120)
     assert second is not None
 
     with session_scope() as session:
