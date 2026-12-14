@@ -1,6 +1,6 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.3 最终合并（measurement 前端 + 豆包/千问网页版适配器已合入 final）
+> 状态：v1.3.1 安全加固（统一脱敏、测量幂等、SSE partial、健康写探针、窄屏打磨）
 > 契约版本：API `v1` / OpenAPI `1.3.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
@@ -457,6 +457,10 @@ queued ──claim──▶ running ──成功──▶ succeeded
 - CORS 白名单来自 `CORS_ORIGINS`；Docker 部署由 nginx 同源代理。
 - 不持久化正文，只存特征、命中词与结构化诊断结果。
 - 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
+- 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`。
+- 测量幂等：同一问题集最多一个 `queued/running` 快照，由部分唯一索引 `uq_measurement_snapshots_active` 兜底，重复提交复用快照并返回 `Idempotent-Replay: true`。
+- SSE 中断标记：`measurement_runs.truncated` 与 `measurement_answers.truncated` 落库，快照/单元格状态为 `partial`，前端显示“中断/不完整”。
+- 健康检查同时做读探针与事务内写探针；数据库只读时返回 503，并区分 `readable` / `writable`。
 - 生产建议：关闭 `/docs`、前置反向代理限流、PostgreSQL 独立账号。
 
 ---

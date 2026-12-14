@@ -232,3 +232,36 @@ def test_api_errors_db_and_logs_never_expose_upstream_credentials(
     content = log_path.read_text(encoding="utf-8")
     _assert_no_secret(content)
     assert REDACTED in content
+
+
+def test_httpx_url_object_arg_is_redacted(tmp_path) -> None:
+    """httpx 传 URL 对象时也必须脱敏查询参数，不能只处理 str。"""
+    import httpx
+
+    log_path = tmp_path / "httpx-url.log"
+    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.addFilter(RedactionFilter())
+    logger = logging.getLogger("aigeo.redaction.httpx_url")
+    previous_level = logger.level
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    try:
+        logger.info(
+            "HTTP Request: POST %s %s",
+            httpx.URL(
+                "https://www.qianwen.com/api/v2/chat?sign=SIGN_SECRET"
+                "&nonce=NONCE_SECRET&timestamp=123&device_id=DEVICE_SECRET"
+            ),
+            '"HTTP/1.1 200 OK"',
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        handler.close()
+
+    content = log_path.read_text(encoding="utf-8")
+    _assert_no_secret(content)
+    assert "sign=[REDACTED]" in content
+    assert "nonce=[REDACTED]" in content
+    assert "]]" not in content

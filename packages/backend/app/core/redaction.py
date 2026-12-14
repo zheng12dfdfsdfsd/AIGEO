@@ -123,6 +123,9 @@ def _redact_query_pair(match: re.Match[str]) -> str:
 def _redact_kv(match: re.Match[str]) -> str:
     if not is_sensitive_key(match.group("key")):
         return match.group(0)
+    if match.group("value").startswith("[REDACTED"):
+        # 查询串规则已脱敏过，避免二次替换多出一个右括号。
+        return match.group(0)
     original = match.group(0)
     separator = "=" if "=" in original else ":"
     return f"{match.group('key')}{separator}{REDACTED}"
@@ -209,7 +212,11 @@ def _redact_arg(value: Any) -> Any:
         return redact_text(value)
     if isinstance(value, Mapping):
         return redact_value(value)
-    return value
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    # httpx 日志参数是 httpx.URL 对象而不是 str，必须先转字符串再脱敏，
+    # 否则签名查询参数会原样写进日志。
+    return redact_text(str(value))
 
 
 _FILTER = RedactionFilter()
