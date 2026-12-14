@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
 
 import { getCapabilities } from "./api/audits";
+import { listAlerts } from "./api/alerts";
 import { AppSidebar } from "./components/AppSidebar";
+import { AlertsPage } from "./pages/AlertsPage";
 import { BatchPage } from "./pages/BatchPage";
 import { ConsolePage } from "./pages/ConsolePage";
+import { IndexingCheckPage } from "./pages/IndexingCheckPage";
 import { IndexingPage } from "./pages/IndexingPage";
 import { MeasurementPlatformsPage } from "./pages/MeasurementPlatformsPage";
 import { QuestionSetNewPage } from "./pages/QuestionSetNewPage";
 import { QuestionSetPage } from "./pages/QuestionSetPage";
 import { QuestionSetsPage } from "./pages/QuestionSetsPage";
 import { ReportPage } from "./pages/ReportPage";
+import { ScheduleDetailPage } from "./pages/ScheduleDetailPage";
+import { SchedulesPage } from "./pages/SchedulesPage";
 import { TrendPage } from "./pages/TrendPage";
 import { useRoute } from "./router";
 import { applyTheme, resolveInitialTheme, type Theme } from "./theme";
@@ -20,6 +25,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(resolveInitialTheme);
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
   const [capabilitiesError, setCapabilitiesError] = useState(false);
+  const [unreadAlerts, setUnreadAlerts] = useState<number | null>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -39,6 +45,27 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      listAlerts({ limit: 1, unreadOnly: true })
+        .then((data) => {
+          if (!cancelled) setUnreadAlerts(data.unread);
+        })
+        .catch(() => {
+          if (!cancelled) setUnreadAlerts(null);
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 60000);
+    window.addEventListener("alerts-updated", load);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("alerts-updated", load);
+    };
+  }, []);
+
   return (
     <div className="app-shell">
       <AppSidebar
@@ -46,6 +73,7 @@ export default function App() {
         capabilities={capabilities}
         capabilitiesError={capabilitiesError}
         theme={theme}
+        unreadAlerts={unreadAlerts}
         onToggleTheme={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
       />
 
@@ -55,7 +83,15 @@ export default function App() {
           {route.page === "report" ? <ReportPage auditId={route.auditId} /> : null}
           {route.page === "trend" ? <TrendPage /> : null}
           {route.page === "indexing" ? <IndexingPage /> : null}
+          {route.page === "indexing-check" && route.checkId ? (
+            <IndexingCheckPage checkId={route.checkId} />
+          ) : null}
           {route.page === "batch" ? <BatchPage /> : null}
+          {route.page === "schedules" ? <SchedulesPage /> : null}
+          {route.page === "schedule-detail" && route.scheduleId ? (
+            <ScheduleDetailPage scheduleId={route.scheduleId} />
+          ) : null}
+          {route.page === "alerts" ? <AlertsPage /> : null}
           {route.page === "measurement-platforms" ? <MeasurementPlatformsPage /> : null}
           {route.page === "measurement-questions" ? <QuestionSetsPage /> : null}
           {route.page === "measurement-question-new" ? <QuestionSetNewPage /> : null}

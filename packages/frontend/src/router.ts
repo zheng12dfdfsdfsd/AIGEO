@@ -5,7 +5,11 @@ export type PageKey =
   | "report"
   | "trend"
   | "indexing"
+  | "indexing-check"
   | "batch"
+  | "schedules"
+  | "schedule-detail"
+  | "alerts"
   | "measurement-platforms"
   | "measurement-questions"
   | "measurement-question-new"
@@ -18,6 +22,8 @@ export interface Route {
   auditId: string | null;
   questionSetId: string | null;
   measurementView: MeasurementView | null;
+  checkId: string | null;
+  scheduleId: string | null;
 }
 
 const DEFAULT_HASH = "#/console";
@@ -31,24 +37,32 @@ const MEASUREMENT_VIEWS: MeasurementView[] = [
   "compare",
 ];
 
+const EMPTY_ROUTE: Route = {
+  page: "console",
+  auditId: null,
+  questionSetId: null,
+  measurementView: null,
+  checkId: null,
+  scheduleId: null,
+};
+
 function parseMeasurement(parts: string[]): Route {
-  const empty: Route = {
-    page: "measurement-questions",
-    auditId: null,
-    questionSetId: null,
-    measurementView: null,
-  };
   if (parts[1] === "platforms") {
-    return { ...empty, page: "measurement-platforms" };
+    return { ...EMPTY_ROUTE, page: "measurement-platforms" };
   }
   if (parts[1] !== "questions" || parts.length < 3) {
-    return empty;
+    return { ...EMPTY_ROUTE, page: "measurement-questions" };
   }
   if (parts[2] === "new") {
-    return { ...empty, page: "measurement-question-new" };
+    return { ...EMPTY_ROUTE, page: "measurement-question-new" };
   }
   const view = MEASUREMENT_VIEWS.find((item) => item === parts[3]) ?? "overview";
-  return { page: "measurement-question", auditId: null, questionSetId: parts[2], measurementView: view };
+  return {
+    ...EMPTY_ROUTE,
+    page: "measurement-question",
+    questionSetId: parts[2],
+    measurementView: view,
+  };
 }
 
 function parseHash(hash: string): Route {
@@ -56,17 +70,27 @@ function parseHash(hash: string): Route {
   const parts = raw.split("/").filter(Boolean);
   switch (parts[0]) {
     case "report":
-      return { page: "report", auditId: parts[1] || null, questionSetId: null, measurementView: null };
+      return { ...EMPTY_ROUTE, page: "report", auditId: parts[1] || null };
     case "trend":
-      return { page: "trend", auditId: null, questionSetId: null, measurementView: null };
+      return { ...EMPTY_ROUTE, page: "trend" };
     case "indexing":
-      return { page: "indexing", auditId: null, questionSetId: null, measurementView: null };
+      if (parts[1] === "checks" && parts[2]) {
+        return { ...EMPTY_ROUTE, page: "indexing-check", checkId: parts[2] };
+      }
+      return { ...EMPTY_ROUTE, page: "indexing" };
     case "batch":
-      return { page: "batch", auditId: null, questionSetId: null, measurementView: null };
+      return { ...EMPTY_ROUTE, page: "batch" };
+    case "schedules":
+      if (parts[1]) {
+        return { ...EMPTY_ROUTE, page: "schedule-detail", scheduleId: parts[1] };
+      }
+      return { ...EMPTY_ROUTE, page: "schedules" };
+    case "alerts":
+      return { ...EMPTY_ROUTE, page: "alerts" };
     case "measurement":
       return parseMeasurement(parts);
     default:
-      return { page: "console", auditId: null, questionSetId: null, measurementView: null };
+      return { ...EMPTY_ROUTE };
   }
 }
 
@@ -92,6 +116,14 @@ export function navigate(path: string): void {
 
 export function reportPath(auditId: string): string {
   return `#/report/${auditId}`;
+}
+
+export function indexingCheckPath(checkId: string): string {
+  return `#/indexing/checks/${checkId}`;
+}
+
+export function schedulePath(scheduleId: string): string {
+  return `#/schedules/${scheduleId}`;
 }
 
 export function questionSetsPath(): string {

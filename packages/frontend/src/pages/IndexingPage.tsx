@@ -1,12 +1,21 @@
-import { useState } from "react";
-import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CircleCheck, CircleX, RefreshCw, TriangleAlert } from "lucide-react";
 
-import { fetchIndexingReport, type IndexingFileKey, type IndexingReport } from "../api/indexing";
+import {
+  fetchIndexingReport,
+  INDEXING_CHECK_STATUS_LABELS,
+  listIndexingChecks,
+  triggerIndexingRecheck,
+  type IndexingCheckRecord,
+  type IndexingFileKey,
+  type IndexingReport,
+} from "../api/indexing";
 import { ApiError, toApiError } from "../api/client";
+import { IndexingCheckTable } from "../components/IndexingCheckTable";
 import { IndexingFileCard } from "../components/IndexingFileCard";
 import { IndexingSearchForm } from "../components/IndexingSearchForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
-import { formatDateTime } from "../utils";
+import { formatDateTime, originOf } from "../utils";
 
 const FILE_LABELS: Record<IndexingFileKey, string> = {
   llms: "llms.txt",
@@ -27,6 +36,37 @@ export function IndexingPage() {
   const [error, setError] = useState<ApiError | null>(null);
   const [activeFile, setActiveFile] = useState<IndexingFileKey>("llms");
 
+  const [historySite, setHistorySite] = useState("https://example.com");
+  const [checks, setChecks] = useState<IndexingCheckRecord[]>([]);
+  const [checkTotal, setCheckTotal] = useState(0);
+  const [checksLoading, setChecksLoading] = useState(true);
+  const [checksError, setChecksError] = useState<ApiError | null>(null);
+  const [checksReload, setChecksReload] = useState(0);
+  const [rechecking, setRechecking] = useState(false);
+  const [recheckError, setRecheckError] = useState<ApiError | null>(null);
+  const [recheckNotice, setRecheckNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setChecksLoading(true);
+    setChecksError(null);
+    listIndexingChecks(historySite)
+      .then((data) => {
+        if (cancelled) return;
+        setChecks(data.items);
+        setCheckTotal(data.total);
+        setChecksLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setChecksError(toApiError(err, "读取复检历史失败"));
+        setChecksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [historySite, checksReload]);
+
   async function handleCheck() {
     if (!site.trim() || loading) return;
     setLoading(true);
@@ -40,6 +80,31 @@ export function IndexingPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleRecheck() {
+    const target = site.trim();
+    if (!target || rechecking) return;
+    setRechecking(true);
+    setRecheckError(null);
+    setRecheckNotice(null);
+    try {
+      const record = await triggerIndexingRecheck(target);
+      setHistorySite(target);
+      setChecksReload((value) => value + 1);
+      setRecheckNotice(`复检完成，结论：${INDEXING_CHECK_STATUS_LABELS[record.status]}`);
+    } catch (err) {
+      setRecheckError(toApiError(err, "收录复检失败"));
+    } finally {
+      setRechecking(false);
+    }
+  }
+
+  function reloadChecks() {
+    if (site.trim()) setHistorySite(site.trim());
+    setChecksReload((value) => value + 1);
+    setRecheckNotice(null);
+    setRecheckError(null);
   }
 
   const passCount = report?.checks.filter((check) => check.level === "pass").length ?? 0;
@@ -72,6 +137,29 @@ export function IndexingPage() {
           onSubmit={handleCheck}
           loading={loading}
         />
+        <div className="form-hint">
+          <span>复检会抓取三类文件与关键页面，并保留一条历史记录。</span>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={handleRecheck}
+            disabled={!site.trim() || rechecking}
+          >
+            <RefreshCw className="icon" aria-hidden="true" />
+            {rechecking ? "复检中…" : "立即复检并记录"}
+          </button>
+        </div>
+        {recheckError ? (
+          <div className="alert alert-error" role="alert">
+            <strong>{recheckError.code}</strong>
+            <span>{recheckError.message}</span>
+          </div>
+        ) : null}
+        {recheckNotice ? (
+          <div className="alert alert-ok" role="status">
+            <span>{recheckNotice}</span>
+          </div>
+        ) : null}
         {error ? (
           <div className="alert alert-error" role="alert">
             <strong>{error.code}</strong>
@@ -202,6 +290,49 @@ export function IndexingPage() {
           </p>
         </>
       )}
+
+      <section className="card" aria-label="复检历史">
+        <header className="card-header">
+          <h2>复检历史</h2>
+          <div className="button-row">
+            <span className="muted small">
+              站点 {originOf(historySite) ?? historySite} · 共 {checkTotal} 条
+            </span>
+            <button type="button" className="ghost-button" onClick={reloadChecks}>
+              <RefreshCw className="icon" aria-hidden="true" />
+              刷新
+            </button>
+          </div>
+        </header>
+        {checksLoading ? (
+          <LoadingState label="正在读取复检历史…" />
+        ) : checksError ? (
+          <ErrorState
+            title="复检历史加载失败"
+            code={checksError.code}
+            message={checksError.message}
+            onRetry={reloadChecks}
+          />
+        ) : checks.length === 0 ? (
+          <EmptyState
+            title="还没有复检记录"
+            description="点击「立即复检并记录」会把本次检查写入历史；也可以在定时任务中设置周期复检。"
+            action={
+              <button
+                type="button"
+                className="primary-button"
+                onClick={handleRecheck}
+                disabled={!site.trim() || rechecking}
+              >
+                <RefreshCw className="icon" aria-hidden="true" />
+                {rechecking ? "复检中…" : "立即复检并记录"}
+              </button>
+            }
+          />
+        ) : (
+          <IndexingCheckTable items={checks} />
+        )}
+      </section>
     </div>
   );
 }

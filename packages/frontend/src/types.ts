@@ -535,3 +535,101 @@ export interface MeasurementReportResponse {
   aggregates: RunMetrics[];
   comparison: SnapshotComparison | null;
 }
+
+// 定时任务（契约 1.4.0）
+export type ScheduleKind = "indexing_recheck" | "measurement_monitor";
+export type ScheduleStatus = "succeeded" | "partial" | "skipped" | "failed";
+
+export interface ScheduleSummary {
+  id: string;
+  kind: ScheduleKind;
+  site_url: string | null;
+  key_pages: string[];
+  question_set_id: string | null;
+  platforms: string[];
+  label: string | null;
+  interval_seconds: number;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_status: ScheduleStatus | null;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  run_count: number;
+  failure_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScheduleListResponse {
+  items: ScheduleSummary[];
+  total: number;
+}
+
+export interface ScheduleRunItem {
+  id: string;
+  schedule_id: string;
+  kind: ScheduleKind;
+  status: ScheduleStatus;
+  snapshot_id: string | null;
+  detail: Record<string, unknown>;
+  error_code: string | null;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string;
+  created_at: string;
+}
+
+export interface ScheduleRunListResponse {
+  items: ScheduleRunItem[];
+  total: number;
+}
+
+export interface ScheduleCreateRequest {
+  kind: ScheduleKind;
+  interval_seconds?: number;
+  site_url?: string | null;
+  key_pages?: string[];
+  question_set_id?: string | null;
+  platforms?: string[];
+  label?: string | null;
+  start_immediately?: boolean;
+}
+
+export interface ScheduleUpdateRequest {
+  interval_seconds?: number;
+  enabled?: boolean;
+  key_pages?: string[];
+  platforms?: string[];
+  label?: string | null;
+}
+
+// 变化告警（契约 1.4.0）
+export type AlertKind =
+  | "indexing_status_changed"
+  | "audit_score_changed"
+  | "visibility_changed";
+export type AlertSeverity = "info" | "warning" | "critical";
+
+export interface AlertItem {
+  id: string;
+  kind: AlertKind;
+  severity: AlertSeverity;
+  title: string;
+  message: string;
+  entity_type: string;
+  entity_id: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface AlertListResponse {
+  items: AlertItem[];
+  total: number;
+  unread: number;
+}
+
+export interface AlertReadAllResponse {
+  updated: number;
+}

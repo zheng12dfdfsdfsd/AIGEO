@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowRight, ListChecks } from "lucide-react";
+import { ArrowRight, Bell, CalendarClock, ListChecks } from "lucide-react";
 
 import { createAudit, listAudits } from "../api/audits";
+import { listAlerts } from "../api/alerts";
+import { listSchedules } from "../api/schedules";
+import { alertTitle } from "../alertText";
 import { ApiError, toApiError } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { navigate, reportPath } from "../router";
-import type { AuditSummary } from "../types";
+import type { AlertItem, AuditSummary, ScheduleSummary } from "../types";
 import { formatDateTime, gradeClass, originOf, statusLabel } from "../utils";
 
 const LIST_LIMIT = 100;
@@ -90,6 +93,41 @@ export function ConsolePage() {
 
   const reloadList = useCallback(() => setReloadKey((value) => value + 1), []);
 
+  const [monitor, setMonitor] = useState<{
+    schedules: ScheduleSummary[];
+    alerts: AlertItem[];
+    unread: number;
+  } | null>(null);
+  const [monitorLoading, setMonitorLoading] = useState(true);
+  const [monitorError, setMonitorError] = useState<ApiError | null>(null);
+  const [monitorKey, setMonitorKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMonitorLoading(true);
+    setMonitorError(null);
+    Promise.all([listSchedules(20), listAlerts({ limit: 3 })])
+      .then(([scheduleData, alertData]) => {
+        if (cancelled) return;
+        setMonitor({
+          schedules: scheduleData.items,
+          alerts: alertData.items,
+          unread: alertData.unread,
+        });
+        setMonitorLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMonitorError(toApiError(err, "读取定时监测与告警失败"));
+        setMonitorLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [monitorKey]);
+
+  const reloadMonitor = useCallback(() => setMonitorKey((value) => value + 1), []);
+
   const stats = useMemo(() => {
     const succeeded = items.filter((item) => item.status === "succeeded");
     const active = items.filter((item) => item.status === "queued" || item.status === "running");
@@ -105,6 +143,13 @@ export function ConsolePage() {
 
   const sites = useMemo(() => buildSiteRows(items), [items]);
   const recent = items.slice(0, RECENT_ROWS);
+
+  const enabledSchedules = monitor?.schedules.filter((item) => item.enabled) ?? [];
+  const nextSchedule = enabledSchedules.reduce<ScheduleSummary | null>((earliest, item) => {
+    if (!earliest) return item;
+    return new Date(item.next_run_at) < new Date(earliest.next_run_at) ? item : earliest;
+  }, null);
+  const latestAlert = monitor?.alerts[0] ?? null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,6 +176,14 @@ export function ConsolePage() {
           </p>
         </div>
         <div className="page-head-actions">
+          <a className="secondary-button" href="#/schedules">
+            <CalendarClock className="icon" aria-hidden="true" />
+            定时任务
+          </a>
+          <a className="secondary-button" href="#/alerts">
+            <Bell className="icon" aria-hidden="true" />
+            告警
+          </a>
           <a className="secondary-button" href="#/batch">
             <ListChecks className="icon" aria-hidden="true" />
             批量诊断
@@ -325,6 +378,76 @@ export function ConsolePage() {
                 </ul>
               </section>
 
+              <section className="card" aria-label="定时监测">
+                <header className="card-header">
+                  <h2>定时监测</h2>
+                  <a className="table-link" href="#/schedules">
+                    管理任务
+                  </a>
+                </header>
+                {monitorLoading ? (
+                  <LoadingState label="正在读取定时任务与告警…" />
+                ) : monitorError ? (
+                  <ErrorState
+                    title="监测信息加载失败"
+                    code={monitorError.code}
+                    message={monitorError.message}
+                    onRetry={reloadMonitor}
+                  />
+                ) : !monitor || (monitor.schedules.length === 0 && monitor.alerts.length === 0) ? (
+                  <EmptyState
+                    title="还没有定时监测"
+                    description="创建定时任务后，这里会显示启用数量、下次执行与最新变化提醒。"
+                    action={
+                      <a className="primary-button" href="#/schedules">
+                        创建定时任务
+                      </a>
+                    }
+                  />
+                ) : (
+                  <dl className="monitor-list">
+                    <div className="monitor-row">
+                      <dt>启用中的任务</dt>
+                      <dd>
+                        <a className="table-link" href="#/schedules">
+                          {enabledSchedules.length} 个
+                        </a>
+                        <span className="muted small">
+                          {nextSchedule
+                            ? `下次 ${formatDateTime(nextSchedule.next_run_at)}`
+                            : "暂无待执行任务"}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="monitor-row">
+                      <dt>未读告警</dt>
+                      <dd>
+                        <a className="table-link" href="#/alerts">
+                          {monitor.unread} 条
+                        </a>
+                        <span className="muted small">
+                          {latestAlert
+                            ? `最新 ${formatDateTime(latestAlert.created_at)}`
+                            : "暂无变化提醒"}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="monitor-row">
+                      <dt>最新提醒</dt>
+                      <dd>
+                        {latestAlert ? (
+                          <a className="monitor-title" href="#/alerts">
+                            {alertTitle(latestAlert)}
+                          </a>
+                        ) : (
+                          <span className="muted small">暂无变化提醒</span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+              </section>
+
               <section className="card" aria-label="暂未接入的能力">
                 <header className="card-header">
                   <h2>暂未接入</h2>
@@ -335,12 +458,6 @@ export function ConsolePage() {
                     <div>
                       <strong>竞品对比与问题集排名</strong>
                       <span>需要排名类的数据契约</span>
-                    </div>
-                  </li>
-                  <li className="capability-item">
-                    <div>
-                      <strong>定时监测与变化提醒</strong>
-                      <span>需要调度与通知能力</span>
                     </div>
                   </li>
                 </ul>
