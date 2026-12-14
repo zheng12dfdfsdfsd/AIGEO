@@ -245,6 +245,9 @@ function MatrixCell({ cell }: { cell: ReportCell | undefined }) {
   return (
     <td className="matrix-cell">
       <div className="matrix-flags">
+        {cell.status === "partial" && (
+          <span className="badge badge-neutral">截断</span>
+        )}
         <span className={`badge ${cell.mentioned ? "badge-ok" : "badge-neutral"}`}>
           {cell.mentioned ? "提及" : "未提及"}
         </span>

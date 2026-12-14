@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from app.core.redaction import redact_text
 from app.geo.constants import AI_TEMPERATURE
 from app.platforms.base import (
     MODE_LOCAL,
@@ -270,7 +271,7 @@ def http_status_error(
     platform: str, status: int, content_type: str, body: str
 ) -> PlatformError:
     """把网页版 HTTP 状态映射为结构化错误；429 不自动重试（交给熔断/人工）。"""
-    snippet = (body or "").strip().replace("\n", " ")[:160]
+    snippet = redact_text(body).strip().replace("\n", " ")[:160]
     if "text/html" in (content_type or "").lower():
         return PlatformError(
             f"{platform} 返回 HTML（可能是阿里云 WAF/滑块验证）：{snippet}",
@@ -400,7 +401,7 @@ class WebSessionPlatform(ChatPlatform):
                 mode=MODE_LOCAL,
                 answer="",
                 degraded=True,
-                reason=str(exc),
+                reason=redact_text(str(exc)),
             )
         return PlatformAnswer(
             platform=self.name,

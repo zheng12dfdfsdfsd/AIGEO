@@ -157,17 +157,30 @@ def create_run(
         question_set = _get_question_set(session, questionSetId)
         if not store.get_questions(session, question_set.id):
             raise ApiError(422, "VALIDATION_ERROR", "问题集没有问题，无法测量")
-        snapshot_id = service.create_platform_snapshot(
-            session,
-            question_set=question_set,
+
+    try:
+        creation = service.create_platform_snapshot_once(
+            question_set_id=questionSetId,
             platforms=platforms,
             label=payload.label,
         )
-        snapshot = _get_snapshot(session, snapshot_id)
+    except service.SnapshotRunConflict as exc:
+        raise ApiError(409, "SNAPSHOT_CONFLICT", str(exc)) from exc
+    except LookupError as exc:
+        raise ApiError(404, "QUESTION_SET_NOT_FOUND", str(exc)) from exc
+
+    with session_scope() as session:
+        snapshot = _get_snapshot(session, creation.snapshot_id)
         body = serializers.snapshot_summary(snapshot)
 
-    background_tasks.add_task(_execute, snapshot_id, platforms, settings)
-    response.headers["Location"] = f"/api/v1/measurement/snapshots/{snapshot_id}"
+    response.headers["Location"] = (
+        f"/api/v1/measurement/snapshots/{creation.snapshot_id}"
+    )
+    if creation.replayed:
+        # 已有 queued/running 快照：不重复执行、不重复计费，返回同一快照。
+        response.headers["Idempotent-Replay"] = "true"
+    else:
+        background_tasks.add_task(_execute, creation.snapshot_id, platforms, settings)
     return body
 
 
@@ -278,7 +291,11 @@ def get_report(
         current_runs = store.get_runs(session, current.id)
         current_answers = store.answers_for_snapshot(session, current.id)
         rows = build_rows(questions, current_answers, current.platforms)
-        aggregates = [run.metrics for run in current_runs if run.metrics]
+        aggregates = [
+            metrics
+            for run in current_runs
+            if (metrics := serializers.run_metrics(run)) is not None
+        ]
 
         comparison = None
         if baseline is not None:

@@ -153,6 +153,7 @@ def test_build_rows_marks_failed_cells_and_adhoc_rows() -> None:
         "visibility_share": None,
         "brand_rank": None,
         "error_code": "PLATFORM_TIMEOUT",
+        "truncated": False,
     }
     assert rows[2]["question_id"].startswith("adhoc:")
 

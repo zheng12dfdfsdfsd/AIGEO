@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from app.core.redaction import redact_text, redact_value
 from app.measurement.models import (
     MeasurementAnswer,
     MeasurementQuestion,
@@ -68,12 +69,21 @@ def snapshot_detail(
     return payload
 
 
+def run_metrics(run: MeasurementRun) -> dict | None:
+    """兼容旧快照：迁移前的 metrics JSON 没有 truncated 字段。"""
+    if not run.metrics:
+        return None
+    metrics = dict(run.metrics)
+    metrics.setdefault("truncated", 0)
+    return metrics
+
+
 def run_item(run: MeasurementRun) -> dict:
     error = None
     if run.error_code:
         error = {
             "code": run.error_code,
-            "message": run.error_message or "",
+            "message": redact_text(run.error_message or ""),
             "retryable": run.error_retryable,
             "http_status": None,
         }
@@ -86,7 +96,8 @@ def run_item(run: MeasurementRun) -> dict:
         "status": run.status,
         "answered": run.answered,
         "failed": run.failed,
-        "metrics": run.metrics,
+        "truncated": run.truncated,
+        "metrics": run_metrics(run),
         "error": error,
         "started_at": run.started_at,
         "finished_at": run.finished_at,
@@ -98,11 +109,11 @@ def answer_item(answer: MeasurementAnswer) -> dict:
     if answer.error_code:
         error = {
             "code": answer.error_code,
-            "message": answer.error_message or "",
+            "message": redact_text(answer.error_message or ""),
             "retryable": answer.error_retryable,
             "http_status": answer.http_status,
         }
-    request = dict(answer.request) if answer.request else None
+    request = redact_value(dict(answer.request)) if answer.request else None
     if request is not None:
         # 网页版溯源字段以子对象落库，对外平铺到 request，避免契约新增嵌套对象。
         web = request.pop("web_session", None)
@@ -126,8 +137,9 @@ def answer_item(answer: MeasurementAnswer) -> dict:
         "http_status": answer.http_status,
         "latency_ms": answer.latency_ms,
         "attempts": answer.attempts,
+        "truncated": bool(answer.truncated),
         "request": request,
-        "raw_response": answer.raw_response,
+        "raw_response": redact_text(answer.raw_response) if answer.raw_response else None,
         "analysis": answer.analysis,
         "error": error,
         "captured_at": answer.captured_at,

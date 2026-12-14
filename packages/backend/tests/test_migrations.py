@@ -18,6 +18,7 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
         "audit_events",
         "worker_heartbeats",
         "batch_jobs",
+        "health_probes",
         "question_sets",
         "measurement_questions",
         "measurement_snapshots",
@@ -30,4 +31,13 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert {index["name"] for index in inspector.get_indexes("audits")} >= {
         "ix_audits_status_next_attempt",
         "ix_audits_batch_id",
+    }
+    assert "truncated" in {
+        column["name"] for column in inspector.get_columns("measurement_answers")
+    }
+    assert "truncated" in {
+        column["name"] for column in inspector.get_columns("measurement_runs")
+    }
+    assert "uq_measurement_snapshots_active" in {
+        index["name"] for index in inspector.get_indexes("measurement_snapshots")
     }

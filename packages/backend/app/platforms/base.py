@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.core.redaction import redact_text, redact_url
 from app.geo.constants import (
     AI_MAX_TOKENS,
     AI_PLATFORM_TIMEOUT_SECONDS,
@@ -255,7 +256,7 @@ class ChatPlatform:
         raw_text = response.text
         if response.status_code >= 400:
             retry_after = _parse_retry_after(response.headers.get("Retry-After"))
-            detail = raw_text.strip().replace("\n", " ")[:200]
+            detail = redact_text(raw_text).strip().replace("\n", " ")[:200]
             raise PlatformError(
                 f"{self.name} 返回 HTTP {response.status_code}：{detail}",
                 code=CODE_HTTP,
@@ -389,7 +390,7 @@ class ChatPlatform:
                 mode=MODE_LOCAL,
                 answer="",
                 degraded=True,
-                reason=str(exc),
+                reason=redact_text(str(exc)),
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
         return PlatformAnswer(
@@ -425,6 +426,6 @@ class PlatformRuntime:
             "mode": self.mode,
             "configured": self.configured,
             "model": self.model,
-            "base_url": self.base_url,
+            "base_url": redact_url(self.base_url),
             "notes": list(self.notes),
         }

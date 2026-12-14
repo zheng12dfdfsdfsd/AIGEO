@@ -47,11 +47,12 @@ def _cell(answer: MeasurementAnswer) -> dict:
             "visibility_share": None,
             "brand_rank": None,
             "error_code": answer.error_code,
+            "truncated": False,
         }
     analysis = answer.analysis
     return {
         "platform": answer.platform,
-        "status": "answered",
+        "status": "partial" if answer.truncated else "answered",
         "mentioned": analysis["mentioned"],
         "domain_mentioned": analysis["domain_mentioned"],
         "cited": analysis["cited"],
@@ -61,6 +62,7 @@ def _cell(answer: MeasurementAnswer) -> dict:
         "visibility_share": analysis["visibility_share"],
         "brand_rank": analysis["brand_rank"],
         "error_code": None,
+        "truncated": bool(answer.truncated),
     }
 
 

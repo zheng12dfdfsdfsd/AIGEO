@@ -14,6 +14,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from app.core.redaction import redact_text
 from app.db.session import session_scope
 from app.geo.pwc import TargetProfile
 from app.measurement import store
@@ -104,6 +105,10 @@ class MeasurementRunner:
             if snapshot.status in (STATUS_SUCCEEDED, STATUS_PARTIAL, STATUS_FAILED):
                 logger.info("测量快照 %s 已结束（%s），跳过", snapshot_id, snapshot.status)
                 return None
+            if snapshot.status == STATUS_RUNNING:
+                # 同一快照只执行一次：重复调用不得再次请求上游或重复计费。
+                logger.info("测量快照 %s 已在执行，跳过重复执行", snapshot_id)
+                return None
             question_set = store.get_question_set(session, snapshot.question_set_id)
             if question_set is None:
                 logger.error("问题集不存在：%s", snapshot.question_set_id)
@@ -171,8 +176,9 @@ class MeasurementRunner:
                     attempts=call.attempts,
                     analysis=analysis,
                     error_code=error.get("code"),
-                    error_message=error.get("message"),
+                    error_message=redact_text(error.get("message")),
                     error_retryable=bool(error.get("retryable")),
+                    truncated=call.truncated,
                     captured_at=datetime.now(UTC),
                 ),
             )
@@ -194,13 +200,21 @@ class MeasurementRunner:
 
             for run in runs:
                 entries = grouped.get(run.platform, [])
-                analyses = [analysis for _, analysis in entries if analysis is not None]
+                complete = [
+                    analysis
+                    for call, analysis in entries
+                    if analysis is not None and not call.truncated
+                ]
+                truncated = sum(1 for call, _ in entries if call.truncated)
                 failed = sum(1 for call, _ in entries if not call.ok)
-                metrics = aggregate_analyses(run.platform, analyses, failed)
+                metrics = aggregate_analyses(
+                    run.platform, complete, failed, truncated=truncated
+                )
                 metrics_all.append(metrics)
 
                 run.answered = metrics["answered"]
                 run.failed = failed
+                run.truncated = truncated
                 run.metrics = metrics
                 run.finished_at = now
                 run.model_version = next(
@@ -211,11 +225,11 @@ class MeasurementRunner:
                 )
                 if first_error:
                     run.error_code = first_error["code"]
-                    run.error_message = first_error["message"]
+                    run.error_message = redact_text(first_error["message"])
                     run.error_retryable = bool(first_error.get("retryable"))
-                if not entries or metrics["answered"] == 0:
+                if not entries or (metrics["answered"] == 0 and truncated == 0):
                     run.status = STATUS_FAILED
-                elif failed:
+                elif failed or truncated:
                     run.status = STATUS_PARTIAL
                 else:
                     run.status = STATUS_SUCCEEDED

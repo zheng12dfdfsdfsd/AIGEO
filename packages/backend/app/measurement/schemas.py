@@ -25,7 +25,7 @@ from app.measurement.inputs import (
 MeasurementStatus = Literal["queued", "running", "succeeded", "partial", "failed"]
 MeasurementSource = Literal["platform", "manual"]
 MeasurementMode = Literal["local_heuristic", "external", "manual", "web_session"]
-CellStatus = Literal["answered", "failed"]
+CellStatus = Literal["answered", "partial", "failed"]
 
 
 class QuestionInput(BaseModel):
@@ -236,6 +236,7 @@ class MeasurementAnswerItem(BaseModel):
     http_status: int | None
     latency_ms: int
     attempts: int
+    truncated: bool
     request: RequestRecord | None
     raw_response: str | None
     analysis: AnswerAnalysis | None
@@ -252,6 +253,7 @@ class RunMetrics(BaseModel):
     platform: str
     answered: int
     failed: int
+    truncated: int
     mention_rate: float
     domain_mention_rate: float
     citation_rate: float
@@ -272,6 +274,7 @@ class MeasurementRunItem(BaseModel):
     status: MeasurementStatus
     answered: int
     failed: int
+    truncated: int
     metrics: RunMetrics | None
     error: MeasurementError | None
     started_at: datetime | None
@@ -344,6 +347,7 @@ class ReportCell(BaseModel):
     visibility_share: float | None
     brand_rank: int | None
     error_code: str | None
+    truncated: bool
 
 
 class ReportRow(BaseModel):

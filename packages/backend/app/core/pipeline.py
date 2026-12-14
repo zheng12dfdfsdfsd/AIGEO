@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.config import Settings
 from app.core.audit_service import add_event
+from app.core.redaction import redact_text
 from app.crawler.errors import CrawlError
 from app.crawler.fetcher import PageFetcher
 from app.crawler.parser import parse_html
@@ -118,7 +119,7 @@ class AuditPipeline:
             mode=assessment.mode,
             model=assessment.model,
             degraded=assessment.degraded,
-            reason=assessment.reason,
+            reason=redact_text(assessment.reason) if assessment.reason else None,
             summary=assessment.summary,
             dimensions=assessment.dimensions,
         )
@@ -240,6 +241,7 @@ class AuditPipeline:
             )
 
     def _fail(self, audit_id: str, code: str, message: str, retryable: bool) -> None:
+        message = redact_text(message)
         with session_scope() as session:
             audit = session.get(Audit, audit_id)
             if audit is None:

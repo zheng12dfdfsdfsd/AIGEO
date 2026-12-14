@@ -29,6 +29,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from app.core.redaction import redact_text, redact_url
 from app.measurement.constants import (
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_MAX_CONCURRENCY,
@@ -281,8 +282,8 @@ def platform_capabilities(
                 "mode": platform.mode if configured else MODE_LOCAL,
                 "configured": configured,
                 "model": platform.model,
-                "base_url": platform.base_url,
-                "reason": reason,
+                "base_url": redact_url(platform.base_url),
+                "reason": redact_text(reason) if reason else None,
                 "experimental": platform.experimental,
                 "verified": platform.verified,
             }

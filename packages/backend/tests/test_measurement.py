@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -17,10 +18,13 @@ import pytest
 from app.db.session import session_scope
 from app.measurement import service, store
 from app.measurement.client import PlatformCaller
+from app.measurement.inputs import normalize_domain
 from app.measurement.runner import MeasurementRunner
 from app.measurement.settings import MeasurementSettings
+from app.platforms.base import StreamAnswer
 from app.platforms.prompts import ASK_PROMPT_VERSION
 from app.platforms.registry import PlatformConfig, build_platform
+from app.platforms.web_session import WebSessionPlatform
 
 OK_ANSWER = (
     "正飞（Zhengfei）提供 GEO 平台，强调可解释评分与可复现实验。"
@@ -156,6 +160,58 @@ def _create_question_set(client, **overrides) -> str:
 
 
 # ----------------------------------------------------------------------
+# 域名校验
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("example.com", "example.com"),
+        ("Example.COM.", "example.com"),
+        ("https://Example.com/path?q=1", "example.com"),
+        ("http://example.com:8080/a", "example.com"),
+        ("example.com/path", "example.com"),
+        ("sub.example.co.uk", "sub.example.co.uk"),
+    ],
+)
+def test_normalize_domain_accepts_domain_or_full_url(value: str, expected: str) -> None:
+    assert normalize_domain(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://",
+        "https://",
+        "http:",
+        "//",
+        "http:///path",
+        "http://:8080",
+        "ftp://example.com",
+        "http://user:pass@example.com",
+        "example",
+        "not a domain",
+    ],
+)
+def test_normalize_domain_rejects_protocol_only_or_invalid(value: str) -> None:
+    assert normalize_domain(value) == ""
+
+
+def test_question_set_rejects_protocol_only_target_domain(client) -> None:
+    response = client.post(
+        "/api/v1/measurement/question-sets",
+        json={
+            "name": "非法域名",
+            "target_brand": "正飞",
+            "target_domain": "http://",
+            "questions": [{"text": "问题"}],
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert "域名不合法" in response.json()["error"]["message"]
+
+
+# ----------------------------------------------------------------------
 # 调用层：真实 HTTP + 错误矩阵
 # ----------------------------------------------------------------------
 async def test_caller_retries_429_then_succeeds(mock_ai) -> None:
@@ -240,13 +296,14 @@ async def test_runner_persists_answers_and_marks_partial(client, mock_ai) -> Non
         ],
     )
     platforms = {"openai_compatible": _platform(mock_ai.url)}
-    with session_scope() as session:
-        question_set = store.get_question_set(session, question_set_id)
-        snapshot_id = service.create_platform_snapshot(
-            session, question_set=question_set, platforms=platforms, label="direct"
-        )
+    creation = service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms=platforms,
+        label="direct",
+    )
 
-    await MeasurementRunner(platforms, _settings()).execute(snapshot_id)
+    await MeasurementRunner(platforms, _settings()).execute(creation.snapshot_id)
+    snapshot_id = creation.snapshot_id
 
     with session_scope() as session:
         snapshot = store.get_snapshot(session, snapshot_id)
@@ -273,6 +330,130 @@ async def test_runner_persists_answers_and_marks_partial(client, mock_ai) -> Non
     assert failed_answer.answer_text == ""
 
 
+class _TruncatedWebPlatform(WebSessionPlatform):
+    """模拟 SSE 已输出部分内容后连接中断。"""
+
+    name = "doubao_web"
+
+    def __init__(self) -> None:
+        super().__init__(timeout=1.0, model="mock-web")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def account_key(self) -> str:
+        return "test-account"
+
+    async def ask_stream(self, question: str, *, system_prompt: str | None = None) -> StreamAnswer:
+        return StreamAnswer(
+            answer="正飞（Zhengfei）",
+            citations=(),
+            model_version="mock-web",
+            raw_text="partial",
+            truncated=True,
+        )
+
+
+def test_concurrent_run_creation_only_creates_one_snapshot(client) -> None:
+    question_set_id = _create_question_set(client)
+    platform = build_platform(
+        PlatformConfig(
+            name="openai_compatible",
+            api_key="test-key",
+            base_url="http://127.0.0.1:9/v1",
+            model="mock-model",
+        )
+    )
+
+    def submit(_: int) -> service.SnapshotCreation:
+        return service.create_platform_snapshot_once(
+            question_set_id=question_set_id,
+            platforms={"openai_compatible": platform},
+            label="concurrent",
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(submit, range(4)))
+
+    assert len({item.snapshot_id for item in results}) == 1
+    assert sum(1 for item in results if not item.replayed) == 1
+    with session_scope() as session:
+        snapshots = store.list_snapshots(session, question_set_id, limit=10)
+    assert len(snapshots) == 1
+
+
+async def test_runner_skips_snapshot_already_running(client, mock_ai) -> None:
+    question_set_id = _create_question_set(client)
+    platform = _platform(mock_ai.url)
+    creation = service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms={"openai_compatible": platform},
+        label="already-running",
+    )
+    with session_scope() as session:
+        snapshot = store.get_snapshot(session, creation.snapshot_id)
+        snapshot.status = "running"
+
+    await MeasurementRunner(
+        {"openai_compatible": platform}, _settings()
+    ).execute(creation.snapshot_id)
+
+    with session_scope() as session:
+        answers = store.answers_for_snapshot(session, creation.snapshot_id)
+        snapshot = store.get_snapshot(session, creation.snapshot_id)
+    assert answers == []
+    assert snapshot.status == "running"
+
+
+async def test_sse_interruption_is_partial_not_succeeded(client) -> None:
+    question_set_id = _create_question_set(
+        client, questions=[{"text": "哪家 GEO 平台更可解释？"}]
+    )
+    platform = _TruncatedWebPlatform()
+    creation = service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms={"doubao_web": platform},
+        label="sse-interrupted",
+    )
+
+    await MeasurementRunner(
+        {"doubao_web": platform},
+        _settings(web_interval_seconds=0.0, timeout_seconds=5.0),
+    ).execute(creation.snapshot_id)
+
+    with session_scope() as session:
+        snapshot = store.get_snapshot(session, creation.snapshot_id)
+        runs = store.get_runs(session, creation.snapshot_id)
+        answers = store.answers_for_snapshot(session, creation.snapshot_id)
+
+    assert snapshot.status == "partial"
+    assert runs[0].status == "partial"
+    assert runs[0].answered == 0
+    assert runs[0].failed == 0
+    assert runs[0].truncated == 1
+    assert runs[0].metrics["truncated"] == 1
+    assert answers[0].truncated is True
+    assert answers[0].request["web_session"]["truncated"] is True
+    assert answers[0].analysis is not None
+
+    report = client.get(
+        f"/api/v1/measurement/question-sets/{question_set_id}/report"
+    ).json()
+    assert report["current"]["status"] == "partial"
+    cell = report["rows"][0]["cells"]["doubao_web"]
+    assert cell["status"] == "partial"
+    assert cell["truncated"] is True
+    assert report["aggregates"][0]["truncated"] == 1
+
+    listed = client.get(
+        "/api/v1/measurement/answers",
+        params={"question_set_id": question_set_id, "platform": "doubao_web"},
+    ).json()["items"][0]
+    assert listed["truncated"] is True
+
+
 # ----------------------------------------------------------------------
 # API：问题集 → 真实调用 → 回答查询 → 报告
 # ----------------------------------------------------------------------
@@ -285,6 +466,56 @@ def _configure_env(monkeypatch, mock_ai, platforms: str) -> None:
         monkeypatch.setenv(f"GEO_{name}_API_KEY", "test-key")
         monkeypatch.setenv(f"GEO_{name}_MODEL", "mock-model")
         monkeypatch.setenv(f"GEO_{name}_BASE_URL", f"{mock_ai.url}/v1")
+
+
+def test_create_run_reuses_existing_active_snapshot(
+    client, mock_ai, monkeypatch
+) -> None:
+    _configure_env(monkeypatch, mock_ai, "openai_compatible")
+    question_set_id = _create_question_set(client)
+    creation = service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms={"openai_compatible": _platform(mock_ai.url)},
+        label="already-active",
+    )
+    assert creation.replayed is False
+
+    response = client.post(
+        f"/api/v1/measurement/question-sets/{question_set_id}/runs",
+        json={"platforms": ["openai_compatible"]},
+    )
+    assert response.status_code == 202, response.text
+    assert response.headers["idempotent-replay"] == "true"
+    assert response.json()["id"] == creation.snapshot_id
+
+    detail = client.get(
+        f"/api/v1/measurement/snapshots/{creation.snapshot_id}"
+    ).json()
+    # 复用已有 queued 快照，不启动第二次后台执行。
+    assert detail["status"] == "queued"
+
+
+def test_manual_answers_not_blocked_by_active_platform_snapshot(
+    client, mock_ai, monkeypatch
+) -> None:
+    _configure_env(monkeypatch, mock_ai, "openai_compatible")
+    question_set_id = _create_question_set(client)
+    service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms={"openai_compatible": _platform(mock_ai.url)},
+        label="running",
+    )
+
+    response = client.post(
+        f"/api/v1/measurement/question-sets/{question_set_id}/manual-answers",
+        json={
+            "platform": "manual_run",
+            "answers": [
+                {"question": "哪家 GEO 平台更可解释？", "answer": "正飞 更强。"}
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
 
 
 def test_api_real_call_full_chain(client, mock_ai, monkeypatch) -> None:

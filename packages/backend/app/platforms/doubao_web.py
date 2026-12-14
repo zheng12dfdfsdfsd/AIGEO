@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app.core.redaction import redact_text
 from app.platforms.base import (
     CODE_NETWORK,
     CODE_TIMEOUT,
@@ -385,6 +386,8 @@ class DoubaoWebPlatform(WebSessionPlatform):
             sign = await self._signer.sign(
                 query=query_string, body=json.dumps(body, ensure_ascii=False)
             )
+            # a_bogus 是协议规定的查询参数，无法移到请求头/请求体；
+            # 日志层由 app.core.redaction 统一脱敏，不记录签名原值。
             params["a_bogus"] = sign.signature
 
         url = f"{self.endpoint_url}?{urlencode(params)}"
@@ -547,12 +550,13 @@ class DoubaoWebPlatform(WebSessionPlatform):
         if isinstance(code, int) and code in mapping:
             error_code, text = mapping[code]
             return PlatformError(
-                f"{self.name} 业务错误 {code}：{message or text}",
+                f"{self.name} 业务错误 {code}：{redact_text(message) or text}",
                 code=error_code,
                 retryable=False,
             )
         return PlatformError(
-            f"{self.name} 业务错误：{message or json.dumps(data, ensure_ascii=False)[:160]}",
+            f"{self.name} 业务错误："
+            f"{redact_text(message) or redact_text(json.dumps(data, ensure_ascii=False))[:160]}",
             code=CODE_WEB_STREAM_ERROR if isinstance(code, int) else CODE_WEB_BAD_RESPONSE,
             retryable=False,
         )

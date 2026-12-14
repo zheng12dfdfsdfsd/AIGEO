@@ -265,7 +265,7 @@ export interface BatchDetail extends BatchSummary {
 export type MeasurementMode = "local_heuristic" | "external" | "manual";
 export type MeasurementStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 export type MeasurementSource = "platform" | "manual";
-export type MeasurementCellStatus = "answered" | "failed";
+export type MeasurementCellStatus = "answered" | "partial" | "failed";
 
 export interface PlatformCapability {
   platform: string;
@@ -394,6 +394,7 @@ export interface MeasurementAnswerItem {
   http_status: number | null;
   latency_ms: number;
   attempts: number;
+  truncated: boolean;
   request: RequestRecord | null;
   raw_response: string | null;
   analysis: AnswerAnalysis | null;
@@ -410,6 +411,7 @@ export interface RunMetrics {
   platform: string;
   answered: number;
   failed: number;
+  truncated: number;
   mention_rate: number;
   domain_mention_rate: number;
   citation_rate: number;
@@ -430,6 +432,7 @@ export interface MeasurementRunItem {
   status: MeasurementStatus;
   answered: number;
   failed: number;
+  truncated: number;
   metrics: RunMetrics | null;
   error: MeasurementError | null;
   started_at: string | null;
@@ -479,6 +482,7 @@ export interface ReportCell {
   visibility_share: number | null;
   brand_rank: number | null;
   error_code: string | null;
+  truncated: boolean;
 }
 
 export interface ReportRow {

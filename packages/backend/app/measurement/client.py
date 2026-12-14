@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.redaction import redact_text, redact_url
 from app.measurement.constants import (
     RAW_RESPONSE_MAX_CHARS,
     SOURCE_PLATFORM,
@@ -185,7 +186,7 @@ class PlatformCaller:
     @staticmethod
     def _request_record(platform: ChatPlatform, payload: dict[str, Any]) -> dict[str, Any]:
         return {
-            "endpoint": platform.endpoint_url,
+            "endpoint": redact_url(platform.endpoint_url),
             "model": payload.get("model"),
             "temperature": payload.get("temperature"),
             "max_tokens": payload.get("max_tokens"),
@@ -389,7 +390,7 @@ class PlatformCaller:
             request=request,
             error={
                 "code": exc.code,
-                "message": str(exc),
+                "message": redact_text(str(exc)),
                 "retryable": exc.retryable,
                 "http_status": exc.status_code,
             },

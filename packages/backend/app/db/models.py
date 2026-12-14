@@ -114,3 +114,14 @@ class WorkerHeartbeat(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+
+
+class HealthProbe(Base):
+    """健康检查写入探针：固定主键、事务内写入后回滚，用于判断数据库是否可写。"""
+
+    __tablename__ = "health_probes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )

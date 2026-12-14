@@ -551,11 +551,12 @@ def test_web_platform_persists_answers_and_reuses_pwc_rank(client, web_mock) -> 
     question_set_id = created.json()["id"]
 
     platform = doubao_platform(web_mock.url)
-    with session_scope() as session:
-        question_set = store.get_question_set(session, question_set_id)
-        snapshot_id = service.create_platform_snapshot(
-            session, question_set=question_set, platforms={"doubao_web": platform}, label="web"
-        )
+    creation = service.create_platform_snapshot_once(
+        question_set_id=question_set_id,
+        platforms={"doubao_web": platform},
+        label="web",
+    )
+    snapshot_id = creation.snapshot_id
 
     awaitable = MeasurementRunner(
         {"doubao_web": platform}, _settings(web_interval_seconds=0.0, timeout_seconds=5.0)

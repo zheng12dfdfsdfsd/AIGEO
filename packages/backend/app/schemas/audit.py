@@ -237,6 +237,8 @@ class DatabaseCheck(BaseModel):
     status: Literal["ok", "error"]
     latency_ms: int
     message: str | None = None
+    readable: bool
+    writable: bool
 
 
 class WorkerCheck(BaseModel):

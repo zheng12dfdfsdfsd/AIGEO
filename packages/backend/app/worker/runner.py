@@ -10,6 +10,7 @@ import socket
 import time
 
 from app.config import Settings, get_settings
+from app.core.logging_setup import configure_logging
 from app.core.pipeline import AuditPipeline
 from app.core.queue import claim_next, heartbeat, recover_stale_jobs, renew_leases
 from app.db.session import init_db, session_scope
@@ -66,10 +67,7 @@ async def _consumer(
 
 async def run() -> None:
     settings = get_settings()
-    logging.basicConfig(
-        level=settings.log_level.upper(),
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
+    configure_logging(settings.log_level)
     init_db()
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     pipeline = AuditPipeline(settings)

@@ -12,6 +12,7 @@ from app import __version__
 from app.config import get_settings
 from app.core.audit_service import as_utc
 from app.core.queue import latest_heartbeat
+from app.db.models import HealthProbe
 from app.db.session import session_scope
 from app.geo.rules import RULES_VERSION
 from app.platforms.registry import describe, platform_from_env
@@ -36,25 +37,42 @@ def live() -> LiveResponse:
 @router.get(
     "/health",
     response_model=HealthResponse,
-    responses={503: {"model": HealthResponse, "description": "数据库不可用"}},
-    summary="就绪探针：数据库与 Worker 状态",
+    responses={503: {"model": HealthResponse, "description": "数据库不可用或不可写"}},
+    summary="就绪探针：数据库读写与 Worker 状态",
 )
 def health(response: Response) -> HealthResponse:
     settings = get_settings()
     started = time.monotonic()
-    db_check: DatabaseCheck
+    readable = False
+    writable = False
+    message: str | None = None
+
     try:
         with session_scope() as session:
             session.execute(text("SELECT 1"))
-        db_check = DatabaseCheck(
-            status="ok", latency_ms=int((time.monotonic() - started) * 1000)
-        )
+        readable = True
     except Exception as exc:
-        db_check = DatabaseCheck(
-            status="error",
-            latency_ms=int((time.monotonic() - started) * 1000),
-            message=exc.__class__.__name__,
-        )
+        message = f"读检查失败：{exc.__class__.__name__}"
+
+    if readable:
+        try:
+            with session_scope() as session:
+                # 写入固定探针后回滚：只验证可写性，不留下业务数据。
+                session.merge(HealthProbe(id="health", checked_at=datetime.now(UTC)))
+                session.flush()
+                session.rollback()
+            writable = True
+        except Exception as exc:
+            message = f"写检查失败（数据库可能只读）：{exc.__class__.__name__}"
+
+    db_check = DatabaseCheck(
+        status="ok" if readable and writable else "error",
+        latency_ms=int((time.monotonic() - started) * 1000),
+        message=message,
+        readable=readable,
+        writable=writable,
+    )
+    if db_check.status != "ok":
         response.status_code = 503
 
     worker_check: WorkerCheck

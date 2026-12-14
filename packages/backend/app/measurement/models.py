@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -88,6 +88,14 @@ class MeasurementSnapshot(Base):
 
     __table_args__ = (
         Index("ix_measurement_snapshots_set", "question_set_id", "created_at"),
+        # 同一问题集最多一个 queued/running 快照：并发重复提交只能成功一次。
+        Index(
+            "uq_measurement_snapshots_active",
+            "question_set_id",
+            unique=True,
+            sqlite_where=text("source = 'platform' AND status IN ('queued', 'running')"),
+            postgresql_where=text("source = 'platform' AND status IN ('queued', 'running')"),
+        ),
     )
 
 
@@ -110,6 +118,8 @@ class MeasurementRun(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
     answered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # SSE 中断但已拿到部分内容的回答数：状态为 partial，不计入完整回答。
+    truncated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     metrics: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -160,6 +170,8 @@ class MeasurementAnswer(Base):
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # 流式回答在完成前中断：内容保留，但状态为 partial，不能当完整回答聚合。
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

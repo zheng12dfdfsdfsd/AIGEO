@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.measurement.constants import SOURCE_PLATFORM
 from app.measurement.models import (
     MeasurementAnswer,
     MeasurementQuestion,
@@ -137,6 +138,23 @@ def create_run(
 
 def get_snapshot(session: Session, snapshot_id: str) -> MeasurementSnapshot | None:
     return session.get(MeasurementSnapshot, snapshot_id)
+
+
+def get_active_snapshot(
+    session: Session, question_set_id: str
+) -> MeasurementSnapshot | None:
+    """返回问题集当前 queued/running 的快照（用于 /runs 幂等复用）。"""
+    statement = (
+        select(MeasurementSnapshot)
+        .where(
+            MeasurementSnapshot.question_set_id == question_set_id,
+            MeasurementSnapshot.source == SOURCE_PLATFORM,
+            MeasurementSnapshot.status.in_(("queued", "running")),
+        )
+        .order_by(MeasurementSnapshot.created_at.desc())
+        .limit(1)
+    )
+    return session.scalars(statement).first()
 
 
 def get_runs(session: Session, snapshot_id: str) -> list[MeasurementRun]:

@@ -13,15 +13,9 @@ from app.api.errors import register_exception_handlers
 from app.api.routes import audits, batches, indexing, metrics, system
 from app.api.security import ApiSecurityMiddleware
 from app.config import Settings, get_settings
+from app.core.logging_setup import configure_logging
 from app.db.session import init_db
 from app.measurement import router as measurement_router
-
-
-def _configure_logging(level: str) -> None:
-    logging.basicConfig(
-        level=level.upper(),
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -29,7 +23,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        _configure_logging(settings.log_level)
+        configure_logging(settings.log_level)
         if settings.app_env != "test":
             try:
                 init_db()

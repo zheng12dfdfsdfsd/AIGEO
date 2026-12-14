@@ -23,6 +23,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app.core.redaction import redact_text
 from app.platforms.base import (
     CODE_NETWORK,
     CODE_TIMEOUT,
@@ -307,7 +308,8 @@ class QwenWebPlatform(WebSessionPlatform):
         chat_id = payload.get("id")
         if not isinstance(chat_id, str) or not chat_id:
             raise PlatformError(
-                f"{self.name} 创建会话失败：{json.dumps(data, ensure_ascii=False)[:160]}",
+                f"{self.name} 创建会话失败："
+                f"{redact_text(json.dumps(data, ensure_ascii=False))[:160]}",
                 code=CODE_WEB_BAD_RESPONSE,
                 retryable=False,
             )
@@ -385,6 +387,8 @@ class QwenWebPlatform(WebSessionPlatform):
         )
         nonce = sign.nonce or self._config.nonce
         timestamp = sign.timestamp or self._config.timestamp
+        # sign / nonce / timestamp 是国内版协议规定的查询参数，无法移到请求头或请求体；
+        # 只能在日志与序列化出口统一脱敏（app.core.redaction）。
         params = {
             "biz_id": "ai_qwen",
             "chat_client": "h5",
@@ -511,7 +515,7 @@ class QwenWebPlatform(WebSessionPlatform):
 
     def _business_error(self, data: dict) -> PlatformError:
         code = str(data.get("code") or data.get("error_code") or "")
-        message = str(data.get("message") or data.get("msg") or "")
+        message = redact_text(str(data.get("message") or data.get("msg") or ""))
         nested = data.get("data")
         if isinstance(nested, dict):
             code = code or str(nested.get("code") or "")

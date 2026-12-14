@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.redaction import redact_text
 from app.db.models import Audit, AuditEvent
 from app.schemas.audit import (
     AuditDetail,
@@ -28,7 +29,7 @@ def as_utc(value: datetime | None) -> datetime | None:
 def _summary(audit: Audit) -> AuditSummary:
     error = None
     if audit.error_code:
-        error = ErrorInfo(code=audit.error_code, message=audit.error_message or "")
+        error = ErrorInfo(code=audit.error_code, message=redact_text(audit.error_message or ""))
     return AuditSummary(
         id=audit.id,
         url=audit.url,

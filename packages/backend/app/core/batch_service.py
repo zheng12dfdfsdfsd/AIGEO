@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event, as_utc, serialize_summary
+from app.core.redaction import redact_text
 from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit, BatchJob
@@ -29,7 +30,7 @@ def create_batch(
             normalized = normalize_url(value).url
         except InvalidUrlError as exc:
             rejected.append(
-                BatchRejectedItem(url=value, code=exc.code, message=exc.message)
+                BatchRejectedItem(url=value, code=exc.code, message=redact_text(exc.message))
             )
             continue
         unique.setdefault(normalized, value)

@@ -83,9 +83,13 @@ def _mean(values: list[float]) -> float | None:
 
 
 def aggregate_analyses(
-    platform: str, analyses: Sequence[dict[str, Any]], failed: int
+    platform: str,
+    analyses: Sequence[dict[str, Any]],
+    failed: int,
+    *,
+    truncated: int = 0,
 ) -> dict[str, Any]:
-    """按平台聚合。分母只用成功回答数；失败数单列，避免把失败算成「未提及」。"""
+    """按平台聚合。分母只用完整回答数；失败与截断单列，避免混入成功率。"""
     answered = len(analyses)
     mention_rate = (
         round(sum(1 for item in analyses if item["mentioned"]) / answered, 3) if answered else 0.0
@@ -112,6 +116,7 @@ def aggregate_analyses(
         "platform": platform,
         "answered": answered,
         "failed": failed,
+        "truncated": truncated,
         "mention_rate": mention_rate,
         "domain_mention_rate": domain_rate,
         "citation_rate": citation_rate,

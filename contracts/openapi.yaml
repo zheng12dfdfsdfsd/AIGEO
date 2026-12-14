@@ -457,6 +457,10 @@ paths:
       tags: [measurement]
       operationId: createMeasurementRun
       summary: 真实调用所选平台测量（无 Key 返回 409，不产生伪造结果）
+      description: |
+        同一问题集已有 queued/running 快照时复用该快照并返回 202，
+        响应头 `Idempotent-Replay: true`，不会重复执行或重复计费；
+        若并发冲突无法确认活跃快照，返回 409 SNAPSHOT_CONFLICT。
       parameters:
         - name: questionSetId
           in: path
@@ -471,12 +475,16 @@ paths:
               $ref: "#/components/schemas/MeasurementRunRequest"
       responses:
         "202":
-          description: 快照已创建，后台执行真实调用；客户端轮询快照详情
+          description: 快照已创建或复用已有 queued/running 快照；客户端轮询快照详情
           headers:
             Location:
               schema:
                 type: string
               description: 快照详情地址
+            Idempotent-Replay:
+              schema:
+                type: string
+              description: 为 true 时表示复用已有快照，未重复执行
           content:
             application/json:
               schema:
@@ -486,7 +494,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: 平台未配置（PLATFORM_NOT_CONFIGURED）或问题集为空
+          description: 平台未配置（PLATFORM_NOT_CONFIGURED）、问题集为空或快照并发冲突（SNAPSHOT_CONFLICT）
           content:
             application/json:
               schema:
@@ -1666,7 +1674,7 @@ components:
 
     DatabaseCheck:
       type: object
-      required: [status, latency_ms, message]
+      required: [status, latency_ms, message, readable, writable]
       properties:
         status:
           type: string
@@ -1676,6 +1684,12 @@ components:
           minimum: 0
         message:
           type: [string, "null"]
+        readable:
+          type: boolean
+          description: SELECT 探针是否成功
+        writable:
+          type: boolean
+          description: 事务内写入探针是否成功（只读库返回 false）
 
     WorkerCheck:
       type: object
@@ -1769,7 +1783,7 @@ components:
 
     MeasurementCellStatus:
       type: string
-      enum: [answered, failed]
+      enum: [answered, partial, failed]
 
     QuestionInput:
       type: object
@@ -2095,6 +2109,7 @@ components:
         - http_status
         - latency_ms
         - attempts
+        - truncated
         - request
         - raw_response
         - analysis
@@ -2136,6 +2151,9 @@ components:
         attempts:
           type: integer
           minimum: 0
+        truncated:
+          type: boolean
+          description: SSE 中断但保留部分内容；不能按完整回答计入聚合
         request:
           oneOf:
             - $ref: "#/components/schemas/RequestRecord"
@@ -2172,6 +2190,7 @@ components:
         - platform
         - answered
         - failed
+        - truncated
         - mention_rate
         - domain_mention_rate
         - citation_rate
@@ -2190,6 +2209,10 @@ components:
         failed:
           type: integer
           minimum: 0
+        truncated:
+          type: integer
+          minimum: 0
+          description: SSE 中断但保留部分内容的回答数（不计入 answered）
         mention_rate:
           type: number
           minimum: 0
@@ -2232,6 +2255,7 @@ components:
         - status
         - answered
         - failed
+        - truncated
         - metrics
         - error
         - started_at
@@ -2256,6 +2280,10 @@ components:
         failed:
           type: integer
           minimum: 0
+        truncated:
+          type: integer
+          minimum: 0
+          description: SSE 中断但保留部分内容的回答数
         metrics:
           oneOf:
             - $ref: "#/components/schemas/RunMetrics"
@@ -2365,6 +2393,7 @@ components:
         - visibility_share
         - brand_rank
         - error_code
+        - truncated
       properties:
         platform:
           type: string
@@ -2388,6 +2417,9 @@ components:
           type: [integer, "null"]
         error_code:
           type: [string, "null"]
+        truncated:
+          type: boolean
+          description: SSE 中断的部分回答；status=partial
 
     ReportRow:
       type: object

@@ -5,10 +5,17 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from app.db.session import session_scope
 from app.measurement import store
 from app.measurement.analysis import (
     aggregate_analyses,
@@ -21,7 +28,12 @@ from app.measurement.constants import (
     SOURCE_PLATFORM,
     STATUS_SUCCEEDED,
 )
-from app.measurement.models import MeasurementAnswer, MeasurementQuestion, QuestionSet
+from app.measurement.models import (
+    MeasurementAnswer,
+    MeasurementQuestion,
+    MeasurementSnapshot,
+    QuestionSet,
+)
 from app.measurement.schemas import ManualAnswersRequest, QuestionSetCreateRequest
 from app.platforms.base import ChatPlatform
 from app.platforms.prompts import ASK_PROMPT_VERSION
@@ -45,14 +57,36 @@ def create_question_set(session: Session, payload: QuestionSetCreateRequest) -> 
     return question_set
 
 
-def create_platform_snapshot(
+class SnapshotRunConflict(RuntimeError):
+    """无法确认活跃快照归属（并发写入冲突），调用方应返回 409。"""
+
+
+@dataclass(frozen=True)
+class SnapshotCreation:
+    snapshot_id: str
+    replayed: bool
+
+
+_RUN_LOCKS_GUARD = threading.Lock()
+_RUN_LOCKS: dict[str, threading.Lock] = {}
+
+
+@contextmanager
+def _question_set_run_lock(question_set_id: str) -> Iterator[None]:
+    """进程内串行化同一问题集的快照创建；跨进程由唯一索引兜底。"""
+    with _RUN_LOCKS_GUARD:
+        lock = _RUN_LOCKS.setdefault(question_set_id, threading.Lock())
+    with lock:
+        yield
+
+
+def _create_snapshot_rows(
     session: Session,
     *,
     question_set: QuestionSet,
     platforms: dict[str, ChatPlatform],
     label: str | None,
-) -> str:
-    """创建 pending 快照与各平台运行记录；真实调用由 BackgroundTask 执行。"""
+) -> MeasurementSnapshot:
     snapshot = store.create_snapshot(
         session,
         question_set_id=question_set.id,
@@ -70,7 +104,64 @@ def create_platform_snapshot(
             mode=platform.mode,
             model=platform.model,
         )
-    return snapshot.id
+    session.flush()
+    return snapshot
+
+
+def _is_lock_conflict(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _wait_for_active_snapshot(question_set_id: str) -> MeasurementSnapshot | None:
+    for _ in range(20):
+        with session_scope() as session:
+            active = store.get_active_snapshot(session, question_set_id)
+            if active is not None:
+                return active
+        time.sleep(0.05)
+    return None
+
+
+def create_platform_snapshot_once(
+    *,
+    question_set_id: str,
+    platforms: dict[str, ChatPlatform],
+    label: str | None,
+) -> SnapshotCreation:
+    """创建平台测量快照；同一问题集已有 queued/running 快照时复用。
+
+    并发语义：进程内用按问题集的锁串行化，数据库用部分唯一索引
+    ``uq_measurement_snapshots_active`` 兜底多进程竞争。只有真正创建快照的
+    调用方会启动执行，避免重复调用上游造成重复计费。
+    """
+    with _question_set_run_lock(question_set_id):
+        with session_scope() as session:
+            question_set = store.get_question_set(session, question_set_id)
+            if question_set is None:
+                raise LookupError(f"问题集不存在：{question_set_id}")
+            active = store.get_active_snapshot(session, question_set_id)
+            if active is not None:
+                return SnapshotCreation(active.id, True)
+            try:
+                snapshot = _create_snapshot_rows(
+                    session, question_set=question_set, platforms=platforms, label=label
+                )
+            except IntegrityError:
+                session.rollback()
+                active = _wait_for_active_snapshot(question_set_id)
+                if active is None:
+                    raise SnapshotRunConflict("同一问题集已有运行中的测量快照") from None
+                return SnapshotCreation(active.id, True)
+            except OperationalError as exc:
+                if not _is_lock_conflict(exc):
+                    raise
+                session.rollback()
+                active = _wait_for_active_snapshot(question_set_id)
+                if active is None:
+                    raise SnapshotRunConflict("同一问题集正在创建测量快照，请稍后重试") from exc
+                return SnapshotCreation(active.id, True)
+            return SnapshotCreation(snapshot.id, False)
 
 
 def create_manual_snapshot(
