@@ -1,0 +1,80 @@
+"""诊断任务接口。"""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Query, Response
+
+from app.api.errors import ApiError
+from app.core.audit_service import (
+    add_event,
+    get_audit,
+    get_events,
+    list_audits,
+    serialize_detail,
+    serialize_summary,
+)
+from app.core.urls import normalize_url
+from app.crawler.errors import InvalidUrlError
+from app.db.models import Audit
+from app.db.session import session_scope
+from app.schemas.audit import (
+    AuditDetail,
+    AuditListResponse,
+    AuditSummary,
+    CreateAuditRequest,
+)
+
+router = APIRouter(prefix="/audits", tags=["audits"])
+
+
+@router.post(
+    "",
+    status_code=202,
+    response_model=AuditSummary,
+    summary="创建 URL 诊断任务（异步执行）",
+)
+def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummary:
+    try:
+        normalized = normalize_url(payload.url)
+    except InvalidUrlError as exc:
+        raise ApiError(422, exc.code, exc.message) from exc
+
+    audit_id = str(uuid.uuid4())
+    with session_scope() as session:
+        audit = Audit(
+            id=audit_id,
+            url=payload.url.strip(),
+            normalized_url=normalized.url,
+            status="queued",
+            stage="queued",
+        )
+        session.add(audit)
+        add_event(session, audit, stage="queued", status="queued", message="任务已入队")
+        session.flush()
+        summary = serialize_summary(audit)
+
+    response.headers["Location"] = f"/api/v1/audits/{audit_id}"
+    return summary
+
+
+@router.get("", response_model=AuditListResponse, summary="最近诊断任务")
+def list_audit(
+    limit: int = Query(default=20, ge=1, le=100),
+) -> AuditListResponse:
+    with session_scope() as session:
+        items, total = list_audits(session, limit)
+        return AuditListResponse(
+            items=[serialize_summary(item) for item in items], total=total
+        )
+
+
+@router.get("/{audit_id}", response_model=AuditDetail, summary="诊断任务详情与结果")
+def get_audit_detail(audit_id: str) -> AuditDetail:
+    with session_scope() as session:
+        audit = get_audit(session, audit_id)
+        if audit is None:
+            raise ApiError(404, "AUDIT_NOT_FOUND", "诊断任务不存在")
+        events = get_events(session, audit_id)
+        return serialize_detail(audit, events)

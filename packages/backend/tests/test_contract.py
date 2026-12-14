@@ -1,0 +1,58 @@
+"""契约测试：OpenAPI 文件必须合法，且与 Pydantic 模型字段保持一致。"""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from openapi_spec_validator import validate
+
+from app.schemas import audit as models
+
+CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
+
+
+@pytest.fixture(scope="module")
+def spec() -> dict:
+    with CONTRACT.open(encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
+
+
+def _properties(spec: dict, name: str) -> set[str]:
+    schema = spec["components"]["schemas"][name]
+    if "allOf" in schema:
+        merged: set[str] = set()
+        for item in schema["allOf"]:
+            ref = item.get("$ref")
+            if ref:
+                merged |= set(spec["components"]["schemas"][ref.split("/")[-1]]["properties"])
+            else:
+                merged |= set(item.get("properties", {}))
+        return merged
+    return set(schema["properties"])
+
+
+@pytest.mark.parametrize(
+    ("model", "schema_name"),
+    [
+        (models.AuditSummary, "AuditSummary"),
+        (models.AuditDetail, "AuditDetail"),
+        (models.AuditResult, "AuditResult"),
+        (models.PageFeatures, "PageFeatures"),
+        (models.ScoringInfo, "ScoringInfo"),
+        (models.RuleBreakdownItem, "RuleBreakdownItem"),
+        (models.IssueItem, "IssueItem"),
+        (models.AiInfo, "AiInfo"),
+        (models.FetchInfo, "FetchInfo"),
+        (models.HealthResponse, "HealthResponse"),
+        (models.LiveResponse, "LiveResponse"),
+        (models.AiCapability, "AiCapability"),
+        (models.CrawlerCapabilities, "CrawlerCapabilities"),
+        (models.CapabilitiesResponse, "CapabilitiesResponse"),
+        (models.AuditListResponse, "AuditListResponse"),
+        (models.CreateAuditRequest, "CreateAuditRequest"),
+        (models.ErrorResponse, "ErrorResponse"),
+    ],
+)
+def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:
+    validate(spec)
+    assert _properties(spec, schema_name) == set(model.model_fields)

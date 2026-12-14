@@ -1,0 +1,93 @@
+"""异步任务执行器：轮询数据库队列，执行诊断流水线。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import socket
+import time
+
+from app.config import Settings, get_settings
+from app.core.pipeline import AuditPipeline
+from app.core.queue import claim_next, heartbeat, recover_stale_jobs
+from app.db.session import init_db, session_scope
+
+logger = logging.getLogger(__name__)
+
+
+async def _maintenance(settings: Settings, worker_id: str, stop: asyncio.Event) -> None:
+    interval = max(5.0, settings.worker_poll_interval_seconds)
+    last_recover = 0.0
+    while not stop.is_set():
+        try:
+            with session_scope() as session:
+                heartbeat(session, worker_id, "running")
+                now = time.monotonic()
+                if now - last_recover >= settings.worker_recover_interval_seconds:
+                    recover_stale_jobs(
+                        session,
+                        settings.worker_job_stale_seconds,
+                        settings.worker_max_attempts,
+                    )
+                    last_recover = now
+        except Exception:
+            logger.exception("Worker 维护任务失败")
+        await asyncio.sleep(interval)
+
+
+async def _consumer(
+    settings: Settings,
+    pipeline: AuditPipeline,
+    worker_id: str,
+    stop: asyncio.Event,
+) -> None:
+    while not stop.is_set():
+        try:
+            with session_scope() as session:
+                audit_id = claim_next(session, worker_id)
+            if audit_id is None:
+                await asyncio.sleep(settings.worker_poll_interval_seconds)
+                continue
+            logger.info("开始执行诊断任务 %s", audit_id)
+            await pipeline.execute(audit_id)
+            logger.info("诊断任务结束 %s", audit_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("任务循环异常")
+            await asyncio.sleep(settings.worker_poll_interval_seconds)
+
+
+async def run() -> None:
+    settings = get_settings()
+    logging.basicConfig(
+        level=settings.log_level.upper(),
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+    init_db()
+    worker_id = f"{socket.gethostname()}-{os.getpid()}"
+    pipeline = AuditPipeline(settings)
+    stop = asyncio.Event()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:  # 非 POSIX 平台
+            pass
+
+    logger.info("Worker 启动：%s，并发 %s", worker_id, settings.worker_concurrency)
+    tasks = [
+        asyncio.create_task(_maintenance(settings, worker_id, stop)),
+        *[
+            asyncio.create_task(_consumer(settings, pipeline, worker_id, stop))
+            for _ in range(settings.worker_concurrency)
+        ],
+    ]
+    await stop.wait()
+    logger.info("Worker 收到退出信号，正在停止")
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
