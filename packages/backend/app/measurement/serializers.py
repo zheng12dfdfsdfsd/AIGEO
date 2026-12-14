@@ -102,6 +102,14 @@ def answer_item(answer: MeasurementAnswer) -> dict:
             "retryable": answer.error_retryable,
             "http_status": answer.http_status,
         }
+    request = dict(answer.request) if answer.request else None
+    if request is not None:
+        # 网页版溯源字段以子对象落库，对外平铺到 request，避免契约新增嵌套对象。
+        web = request.pop("web_session", None)
+        if isinstance(web, dict):
+            request["conversation_id"] = web.get("conversation_id")
+            request["citation_source"] = web.get("citation_source")
+            request["truncated"] = web.get("truncated")
     return {
         "id": answer.id,
         "question_set_id": answer.question_set_id,
@@ -118,7 +126,7 @@ def answer_item(answer: MeasurementAnswer) -> dict:
         "http_status": answer.http_status,
         "latency_ms": answer.latency_ms,
         "attempts": answer.attempts,
-        "request": answer.request,
+        "request": request,
         "raw_response": answer.raw_response,
         "analysis": answer.analysis,
         "error": error,

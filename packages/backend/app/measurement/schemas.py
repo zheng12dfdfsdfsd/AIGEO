@@ -24,7 +24,7 @@ from app.measurement.inputs import (
 
 MeasurementStatus = Literal["queued", "running", "succeeded", "partial", "failed"]
 MeasurementSource = Literal["platform", "manual"]
-MeasurementMode = Literal["local_heuristic", "external", "manual"]
+MeasurementMode = Literal["local_heuristic", "external", "manual", "web_session"]
 CellStatus = Literal["answered", "failed"]
 
 
@@ -145,6 +145,8 @@ class PlatformCapability(BaseModel):
     model: str | None
     base_url: str
     reason: str | None
+    experimental: bool
+    verified: bool
 
 
 class PlatformCapabilityList(BaseModel):
@@ -212,6 +214,10 @@ class RequestRecord(BaseModel):
     max_tokens: int
     prompt_version: str
     messages: list[RequestMessage]
+    # 网页版会话的溯源字段（API 平台为 null）
+    conversation_id: str | None = None
+    citation_source: str | None = None
+    truncated: bool | None = None
 
 
 class MeasurementAnswerItem(BaseModel):

@@ -30,6 +30,9 @@ from app.geo.constants import (
 
 MODE_EXTERNAL = "external"
 MODE_LOCAL = "local_heuristic"
+# 网页版会话（用户自己的 Cookie/Token）既不是官方 API，也不应标成 external，
+# 见 docs/protocol/doubao-qwen.md §6.2 的建议；作为新增枚举追加，兼容既有取值。
+MODE_WEB_SESSION = "web_session"
 
 # 平台调用错误码：写入 answer.error.code，便于按错误类型统计与重试。
 CODE_NOT_CONFIGURED = "PLATFORM_NOT_CONFIGURED"
@@ -107,6 +110,21 @@ class ChatHTTPResult:
     raw_text: str
 
 
+@dataclass(frozen=True)
+class StreamAnswer:
+    """网页版会话的流式回答结果（已拼接正文、引用与元信息）。"""
+
+    answer: str
+    citations: tuple[str, ...] = ()
+    model_version: str | None = None
+    raw_text: str = ""
+    conversation_id: str | None = None
+    citation_source: str | None = None
+    truncated: bool = False
+    http_status: int = 200
+
+
+
 def parse_json_object(content: str) -> dict:
     """从模型输出中提取 JSON 对象。
 
@@ -144,6 +162,11 @@ class ChatPlatform:
     mode: str = MODE_EXTERNAL
     default_base_url: str = ""
     supports_json_mode: bool = True
+    # 网页版会话适配器标记：测量链路据此走 SSE 流式分支与更严格的限速策略。
+    web_session: bool = False
+    # 网页版协议未经真实账号验证时置为 True（docs/protocol/doubao-qwen.md §7）。
+    experimental: bool = False
+    verified: bool = True
 
     def __init__(
         self,
@@ -201,14 +224,18 @@ class ChatPlatform:
         messages.append({"role": "user", "content": question})
         return self.build_payload(messages)
 
+    def http_client(self) -> httpx.AsyncClient:
+        """统一的 HTTP 客户端（超时与可选 transport 由子类配置）。"""
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(self._timeout), transport=self._transport
+        )
+
     async def post_chat(self, payload: dict) -> ChatHTTPResult:
         """发起一次真实 HTTP 请求；失败一律抛 ``PlatformError``。"""
         if not self.available:
             raise PlatformUnavailable(f"{self.name} 未配置 API Key / Model / Base URL")
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(self._timeout), transport=self._transport
-            ) as client:
+            async with self.http_client() as client:
                 response = await client.post(
                     self._endpoint(), json=payload, headers=self._headers()
                 )
@@ -373,6 +400,12 @@ class ChatPlatform:
             citations=citations,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
+
+    async def ask_stream(
+        self, question: str, *, system_prompt: str | None = None
+    ) -> StreamAnswer:
+        """网页版会话的流式问答；默认实现表示该适配器不支持。"""
+        raise PlatformUnavailable(f"{self.name} 不支持网页版流式问答")
 
 
 @dataclass(frozen=True)
