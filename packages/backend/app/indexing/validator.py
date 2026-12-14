@@ -135,7 +135,7 @@ class IndexingValidator:
                         kind=kind,
                         url=url,
                         accessible=False,
-                        status_code=None,
+                        status_code=exc.status_code,
                         content_type=None,
                         valid=False,
                         issues=[exc.message],

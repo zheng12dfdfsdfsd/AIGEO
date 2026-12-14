@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     worker_concurrency: int = Field(default=2, ge=1, le=8)
     worker_max_attempts: int = Field(default=3, ge=1, le=5)
     worker_heartbeat_stale_seconds: float = Field(default=30.0, gt=0)
-    worker_job_stale_seconds: float = Field(default=300.0, gt=0)
+    worker_job_lease_seconds: float = Field(default=120.0, ge=3)
     worker_recover_interval_seconds: float = Field(default=30.0, gt=0)
 
     log_level: str = "INFO"

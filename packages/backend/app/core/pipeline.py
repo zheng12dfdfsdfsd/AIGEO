@@ -230,6 +230,7 @@ class AuditPipeline:
             audit.finished_at = _now()
             audit.locked_by = None
             audit.locked_at = None
+            audit.lease_expires_at = None
             add_event(
                 session,
                 audit,
@@ -247,6 +248,7 @@ class AuditPipeline:
             audit.error_message = message
             audit.locked_by = None
             audit.locked_at = None
+            audit.lease_expires_at = None
             if retryable and audit.attempts < self._settings.worker_max_attempts:
                 delay = min(60, 5 * 2 ** (audit.attempts - 1))
                 audit.status = "queued"

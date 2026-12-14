@@ -40,6 +40,9 @@ class Audit(Base):
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     batch_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("batch_jobs.id", ondelete="SET NULL"), nullable=True
     )
