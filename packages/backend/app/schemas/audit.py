@@ -12,6 +12,7 @@ AuditStage = Literal["queued", "crawl", "parse", "score", "done"]
 Grade = Literal["S", "A", "B", "C", "D"]
 Severity = Literal["critical", "high", "medium", "low", "info"]
 Dimension = Literal["authority", "structure", "data", "richness", "readability"]
+MethodStatus = Literal["present", "partial", "missing", "risk", "neutral"]
 
 
 class ErrorInfo(BaseModel):
@@ -126,6 +127,35 @@ class ScoringWeights(BaseModel):
     ai: float
 
 
+class MethodEvidence(BaseModel):
+    rule_id: str
+    kind: str
+    start: int
+    end: int
+    snippet: str
+    note: str
+
+
+class MethodItem(BaseModel):
+    method_id: str
+    label: str
+    method_ref: str
+    reported_gain: list[float] | None
+    score: int
+    deduction: int
+    status: MethodStatus
+    counts_toward_coverage: bool
+    suggestion: str
+    evidence: list[MethodEvidence]
+
+
+class MethodsInfo(BaseModel):
+    version: str
+    coverage: int
+    risk_flags: list[str]
+    methods: list[MethodItem]
+
+
 class ScoringInfo(BaseModel):
     final_score: int
     programmatic_score: int
@@ -134,9 +164,11 @@ class ScoringInfo(BaseModel):
     grade: Grade
     grade_label: str
     rules_version: str
+    scoring_version: str
     weights: ScoringWeights
     breakdown: list[RuleBreakdownItem]
     issues: list[IssueItem]
+    methods: MethodsInfo
 
 
 class AiInfo(BaseModel):

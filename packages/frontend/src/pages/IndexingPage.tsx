@@ -47,7 +47,7 @@ export function IndexingPage() {
             检查 llms.txt、sitemap.xml 与 robots.txt，给出可直接复制的建议内容。
           </p>
         </div>
-        <span className="badge badge-neutral">预览数据</span>
+        <span className="badge badge-neutral">实时检测</span>
       </div>
 
       <section className="card" aria-label="站点检查">
@@ -153,7 +153,7 @@ export function IndexingPage() {
           </div>
 
           <p className="muted small">
-            当前展示示例数据，正式检查能力上线后会自动更新为站点真实结果。
+            校验结果来自站点实时抓取；文件内容为后端按 README 收录规范生成的建议版本。
           </p>
         </>
       )}

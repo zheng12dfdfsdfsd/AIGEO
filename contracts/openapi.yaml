@@ -452,6 +452,10 @@ components:
       type: string
       enum: [authority, structure, data, richness, readability]
 
+    MethodStatus:
+      type: string
+      enum: [present, partial, missing, risk, neutral]
+
     AiMode:
       type: string
       enum: [local_heuristic, external]
@@ -769,6 +773,96 @@ components:
           type: integer
           minimum: 0
 
+    MethodEvidence:
+      type: object
+      required: [rule_id, kind, start, end, snippet, note]
+      properties:
+        rule_id:
+          type: string
+          description: 证据对应的规则或方法 id
+        kind:
+          type: string
+          description: 证据类型（hit / counter / absence）
+        start:
+          type: integer
+          minimum: 0
+          description: 在纯文本中的起始字符偏移
+        end:
+          type: integer
+          minimum: 0
+          description: 在纯文本中的结束字符偏移
+        snippet:
+          type: string
+          description: 原文片段（压缩空白，最长 80 字）
+        note:
+          type: string
+
+    MethodItem:
+      type: object
+      required:
+        - method_id
+        - label
+        - method_ref
+        - reported_gain
+        - score
+        - deduction
+        - status
+        - counts_toward_coverage
+        - suggestion
+        - evidence
+      properties:
+        method_id:
+          type: string
+          description: README §2 九种方法 id
+        label:
+          type: string
+        method_ref:
+          type: string
+          description: README 章节引用
+        reported_gain:
+          type: [array, "null"]
+          description: README §2 报告的增益区间 [低, 高]，单位 %
+          items:
+            type: number
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 方法覆盖度（诊断指标，不进入最终分）
+        deduction:
+          type: integer
+          minimum: 0
+        status:
+          $ref: "#/components/schemas/MethodStatus"
+        counts_toward_coverage:
+          type: boolean
+        suggestion:
+          type: string
+        evidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/MethodEvidence"
+
+    MethodsInfo:
+      type: object
+      required: [version, coverage, risk_flags, methods]
+      properties:
+        version:
+          type: string
+        coverage:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 按 README §2 增益加权的九种方法覆盖度
+        risk_flags:
+          type: array
+          items:
+            type: string
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/MethodItem"
+
     ScoringWeights:
       type: object
       required: [programmatic, ai]
@@ -792,9 +886,11 @@ components:
         - grade
         - grade_label
         - rules_version
+        - scoring_version
         - weights
         - breakdown
         - issues
+        - methods
       properties:
         final_score:
           type: integer
@@ -817,6 +913,9 @@ components:
           type: string
         rules_version:
           type: string
+        scoring_version:
+          type: string
+          description: 九种方法诊断 / PWC / 优化算法的版本
         weights:
           $ref: "#/components/schemas/ScoringWeights"
         breakdown:
@@ -827,6 +926,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IssueItem"
+        methods:
+          $ref: "#/components/schemas/MethodsInfo"
 
     AiInfo:
       type: object

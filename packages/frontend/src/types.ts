@@ -120,6 +120,37 @@ export interface IssueItem {
   points_lost: number;
 }
 
+export type MethodStatus = "present" | "partial" | "missing" | "risk" | "neutral";
+
+export interface MethodEvidence {
+  rule_id: string;
+  kind: string;
+  start: number;
+  end: number;
+  snippet: string;
+  note: string;
+}
+
+export interface MethodItem {
+  method_id: string;
+  label: string;
+  method_ref: string;
+  reported_gain: number[] | null;
+  score: number;
+  deduction: number;
+  status: MethodStatus;
+  counts_toward_coverage: boolean;
+  suggestion: string;
+  evidence: MethodEvidence[];
+}
+
+export interface MethodsInfo {
+  version: string;
+  coverage: number;
+  risk_flags: string[];
+  methods: MethodItem[];
+}
+
 export interface ScoringInfo {
   final_score: number;
   programmatic_score: number;
@@ -128,9 +159,11 @@ export interface ScoringInfo {
   grade: Grade;
   grade_label: string;
   rules_version: string;
+  scoring_version: string;
   weights: { programmatic: number; ai: number };
   breakdown: RuleBreakdownItem[];
   issues: IssueItem[];
+  methods: MethodsInfo;
 }
 
 export interface AiInfo {

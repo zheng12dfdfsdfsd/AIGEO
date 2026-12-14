@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,22 +46,7 @@ class Settings(BaseSettings):
     worker_job_stale_seconds: float = Field(default=300.0, gt=0)
     worker_recover_interval_seconds: float = Field(default=30.0, gt=0)
 
-    # AI 适配器：默认 local，不依赖任何 Key
-    ai_provider: str = "local"
-    ai_base_url: str = ""
-    ai_api_key: str = ""
-    ai_model: str = ""
-    ai_timeout_seconds: float = Field(default=30.0, gt=0)
-
     log_level: str = "INFO"
-
-    @field_validator("ai_provider")
-    @classmethod
-    def _validate_ai_provider(cls, value: str) -> str:
-        allowed = {"local", "openai_compatible"}
-        if value not in allowed:
-            raise ValueError(f"AI_PROVIDER 只能是 {sorted(allowed)} 之一")
-        return value
 
     @model_validator(mode="after")
     def _validate_auth(self) -> "Settings":

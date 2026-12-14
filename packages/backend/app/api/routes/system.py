@@ -14,6 +14,7 @@ from app.core.audit_service import as_utc
 from app.core.queue import latest_heartbeat
 from app.db.session import session_scope
 from app.geo.rules import RULES_VERSION
+from app.platforms.registry import describe, platform_from_env
 from app.schemas.audit import (
     AiCapability,
     CapabilitiesResponse,
@@ -25,16 +26,6 @@ from app.schemas.audit import (
 
 router = APIRouter(tags=["system"])
 API_VERSION = "v1"
-
-
-def _ai_configured() -> bool:
-    settings = get_settings()
-    return (
-        settings.ai_provider == "openai_compatible"
-        and bool(settings.ai_base_url)
-        and bool(settings.ai_api_key)
-        and bool(settings.ai_model)
-    )
 
 
 @router.get("/health/live", response_model=LiveResponse, summary="存活探针")
@@ -96,15 +87,15 @@ def health(response: Response) -> HealthResponse:
 @router.get("/meta/capabilities", response_model=CapabilitiesResponse, summary="能力与运行模式")
 def capabilities() -> CapabilitiesResponse:
     settings = get_settings()
-    configured = _ai_configured()
+    runtime = describe(platform_from_env())
     return CapabilitiesResponse(
         version=__version__,
         api_version=API_VERSION,
         rules_version=RULES_VERSION,
         ai=AiCapability(
-            provider=settings.ai_provider,
-            mode="external" if configured else "local_heuristic",
-            configured=configured,
+            provider=runtime.platform,
+            mode=runtime.mode,
+            configured=runtime.configured,
         ),
         crawler={
             "respect_robots": settings.crawler_respect_robots,

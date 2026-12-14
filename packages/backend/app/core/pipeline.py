@@ -6,8 +6,6 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.ai.base import AiAssessment, AiProvider
-from app.ai.registry import build_provider
 from app.config import Settings
 from app.core.audit_service import add_event
 from app.crawler.errors import CrawlError
@@ -16,13 +14,17 @@ from app.crawler.parser import parse_html
 from app.db.models import Audit
 from app.db.session import session_scope
 from app.geo.features import ContentFeatures, extract_features
-from app.geo.rules import RULES_VERSION, ScoreReport, combine_scores, grade_for, score_content
+from app.geo.scoring import ScoreBundle, evaluate_features
+from app.platforms.base import ChatPlatform
+from app.platforms.registry import platform_from_env
+from app.platforms.scoring import PlatformAssessment, assess
 from app.schemas.audit import (
     AiInfo,
     AuditResult,
     FetchInfo,
     HeadingItem,
     KeywordItem,
+    MethodsInfo,
     PageFeatures,
     RobotsInfo,
     ScoringInfo,
@@ -41,7 +43,7 @@ class AuditPipeline:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._fetcher = PageFetcher(settings)
-        self._provider: AiProvider = build_provider(settings)
+        self._platform: ChatPlatform = platform_from_env()
 
     async def execute(self, audit_id: str) -> None:
         started = time.monotonic()
@@ -72,12 +74,8 @@ class AuditPipeline:
                 self._stage(session, audit, "score", "解析完成，开始评分")
 
             score_started = time.monotonic()
-            assessment = await self._assess(features, page.text)
-            report = score_content(features)
-            final_score, programmatic_weight, ai_weight = combine_scores(
-                report.programmatic_score, assessment.score
-            )
-            grade, grade_label = grade_for(final_score)
+            assessment = await assess(page.text, features, self._platform)
+            bundle = evaluate_features(features, page.text, ai=assessment.to_ai_score())
             score_ms = int((time.monotonic() - score_started) * 1000)
             total_ms = int((time.monotonic() - started) * 1000)
 
@@ -85,12 +83,8 @@ class AuditPipeline:
                 url=url,
                 fetched=fetched,
                 features=features,
-                report=report,
+                bundle=bundle,
                 assessment=assessment,
-                final_score=final_score,
-                grade=grade,
-                grade_label=grade_label,
-                weights=(programmatic_weight, ai_weight),
                 timings=TimingInfo(
                     crawl=crawl_ms, parse=parse_ms, score=score_ms, total=total_ms
                 ),
@@ -103,20 +97,6 @@ class AuditPipeline:
             logger.exception("任务 %s 执行异常", audit_id)
             self._fail(audit_id, "INTERNAL_ERROR", "诊断执行失败，请稍后重试", False)
 
-    async def _assess(self, features: ContentFeatures, text: str) -> AiAssessment:
-        try:
-            return await self._provider.assess(features, text)
-        except Exception as exc:  # AI 不可用不能阻塞主流程，降级为本地规则
-            logger.warning("AI 评分失败，已降级本地规则：%s", exc)
-            return AiAssessment(
-                provider=self._provider.name,
-                mode="local_heuristic",
-                model=self._provider.model,
-                score=None,
-                degraded=True,
-                reason=f"AI 评分不可用，已回退本地规则（{exc.__class__.__name__}）",
-            )
-
     def _stage(self, session, audit: Audit, stage: str, message: str) -> None:
         audit.stage = stage
         audit.updated_at = _now()
@@ -128,18 +108,14 @@ class AuditPipeline:
         url: str,
         fetched,
         features: ContentFeatures,
-        report: ScoreReport,
-        assessment: AiAssessment,
-        final_score: int,
-        grade: str,
-        grade_label: str,
-        weights: tuple[float, float],
+        bundle: ScoreBundle,
+        assessment: PlatformAssessment,
         timings: TimingInfo,
     ) -> AuditResult:
         robots = fetched.robots
         ai_info = AiInfo(
-            provider=assessment.provider,
-            mode="external" if assessment.score is not None else "local_heuristic",
+            provider=assessment.platform,
+            mode=assessment.mode,
             model=assessment.model,
             degraded=assessment.degraded,
             reason=assessment.reason,
@@ -218,18 +194,20 @@ class AuditPipeline:
                 percent_mentions=features.percent_mentions,
             ),
             scoring=ScoringInfo(
-                final_score=final_score,
-                programmatic_score=report.programmatic_score,
-                ai_score=assessment.score,
-                max_programmatic_score=report.max_score,
-                grade=grade,
-                grade_label=grade_label,
-                rules_version=RULES_VERSION,
+                final_score=bundle.final_score,
+                programmatic_score=bundle.programmatic_score,
+                ai_score=bundle.ai.score,
+                max_programmatic_score=bundle.max_programmatic_score,
+                grade=bundle.grade,
+                grade_label=bundle.grade_label,
+                rules_version=bundle.rules_version,
+                scoring_version=bundle.scoring_version,
                 weights=ScoringWeights(
-                    programmatic=weights[0], ai=weights[1]
+                    programmatic=bundle.programmatic_weight, ai=bundle.ai_weight
                 ),
-                breakdown=[item.to_dict() for item in report.breakdown],
-                issues=[item.to_dict() for item in report.issues],
+                breakdown=[item.to_dict() for item in bundle.breakdown],
+                issues=[item.to_dict() for item in bundle.issues],
+                methods=MethodsInfo.model_validate(bundle.methods.to_dict()),
             ),
             ai=ai_info,
             timings_ms=timings,

@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v1 骨架阶段（可运行）
-> 契约版本：API `v1` / OpenAPI `1.0.0` / 规则 `1.0.0`
+> 状态：v1.1 集成阶段（骨架 + 三端功能已合入 integration）
+> 契约版本：API `v1` / OpenAPI `1.0.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -25,12 +25,21 @@
 - AI 调用做成可插拔适配器；**没有 API Key 时降级为本地规则，全链路仍可跑通**；
 - 冻结 v1 接口契约，前后端与算法可并行开发。
 
-### 1.3 本阶段明确不做
+### 1.3 集成阶段已补范围（v1.1）
 
-- 不真实调用各 AI 平台做引用测量（适配器接口先留好）；
-- 不做自动改写、发布、静态化交付；
-- 不做站点级多页爬取、sitemap 解析、索引提交；
-- 不做排名监测、定时任务、账号体系。
+- 批量诊断（`/batches`）、失败重试、队列指标、可选鉴权与入站限流；
+- Alembic 迁移；
+- 收录文件生成与校验（llms.txt / sitemap.xml / robots.txt）；
+- 九种方法覆盖度诊断、PWC 引用加权、规则式改写管线与评测集；
+- 多平台适配器（Perplexity / 豆包 / Kimi / OpenAI 兼容）与无 Key 降级；
+- 前端报告、趋势、收录、批量四个页面。
+
+### 1.4 仍未做
+
+- 真实平台调用需要 Key，默认只跑本地规则；
+- 站点级多页爬取、sitemap 解析、索引提交；
+- 定时排名监测与告警、账号体系；
+- LLM 生成式改写与人工审核发布流。
 
 ---
 
@@ -40,17 +49,17 @@
 
 | README 位置 | 方法 / 规则 | 落地模块 | 本阶段 |
 |---|---|---|---|
-| §1 | Visibility / PWC（位置加权词数） | 规划中：`monitoring` 模块 | 未做 |
-| §2 | 9 种方法及增益（Cite/Quotation/Statistics…） | 规则建议文案 `app/geo/rules.py`；后续改写 Prompt | 部分（建议） |
-| §3 | AutoGEO 六步 Pipeline | 后续 `optimization` 模块（规则提取） | 未做 |
-| §4 Layer 1 | robots.txt / llms.txt / JSON-LD | 抓取 robots 检查；JSON-LD 诊断；后续收录管理 | 部分 |
+| §1 | Visibility / PWC（位置加权词数） | `app/geo/pwc.py`（答案引用抽取与位置加权） | 已实现（指标） |
+| §2 | 9 种方法及增益（Cite/Quotation/Statistics…） | `app/geo/methods.py` 覆盖度诊断 + `app/geo/rules.py` 建议文案 | 已实现 |
+| §3 | AutoGEO 六步 Pipeline | `app/geo/optimize.py` 规则式改写管线 | 部分（不含 LLM 生成） |
+| §4 Layer 1 | robots.txt / llms.txt / JSON-LD | 抓取 robots 检查；JSON-LD 诊断；`app/indexing` 生成与校验 | 已实现 |
 | §4 Layer 2 | 内容评分维度、DAF、FAQ、结构化 Prompt | `crawler/parser.py` + `geo/features.py` + `geo/rules.py` | 已实现 |
 | §4 Layer 3 | 静态预生成 + Cache | 后续交付层 | 未做 |
 | §5.2 | `ContentFeatures` 15+ 维度特征 | `app/geo/features.py` | 已实现 |
 | §5.3 | `calcContentScore`：基准 40 + 加分，上限 100 | `app/geo/rules.py`（逐条 1:1） | 已实现 |
-| §5.4 | AI 四维评分（权威/结构/语义/引用） | `app/ai/openai_compatible.py` Prompt | 已实现（可选） |
+| §5.4 | AI 四维评分（权威/结构/语义/引用） | `app/platforms/openai_compatible.py` 等适配器 Prompt | 已实现（可选） |
 | §5.5 | `Final = Prog×40% + AI×60%`，等级 S-D | `combine_scores` + `grade_for` | 已实现 |
-| §5.6 | 热点→品牌→生成→质检→发布 | 后续 `optimization` 模块 | 未做 |
+| §5.6 | 热点→品牌→生成→质检→发布 | `app/geo/optimize.py` + `eval/` 评测集 | 部分（规则式改写） |
 | §5.7 | 竞品可见度、指数衰减 | 后续 `monitoring` 模块 | 未做 |
 | §6 | 开源工具能力对照 | 不引入其代码，仅作能力清单参考 | — |
 
@@ -77,10 +86,11 @@
 └───────────────┬──────────────────────────┬──────────────────┘
                 │                          │
 ┌───────────────▼──────────────┐  ┌────────▼──────────────────┐
-│ 能力层（可替换）              │  │ AI 适配层（可插拔）        │
-│ crawler：取页/robots/限速     │  │ local_heuristic（默认）    │
-│ parser：HTML→PageContent      │  │ openai_compatible（可选）  │
-│ geo：特征→规则→评分/建议      │  │ 失败自动降级               │
+│ 能力层（可替换）              │  │ 平台适配层（可插拔）        │
+│ crawler：取页/robots/限速     │  │ local（默认，无外部请求）   │
+│ parser：HTML→PageContent      │  │ perplexity/doubao/kimi/    │
+│ geo：特征→规则→评分/方法诊断  │  │ openai_compatible（可选）   │
+│ indexing：收录文件生成/校验   │  │ 失败自动降级 local           │
 └───────────────┬──────────────┘  └────────┬──────────────────┘
                 │                          │
 ┌───────────────▼──────────────────────────▼──────────────────┐
@@ -94,7 +104,7 @@
 - 接入层只做校验、序列化、错误映射，不写业务分支；
 - 编排层是唯一允许同时接触「抓取 + 评分 + 数据库」的地方；
 - `geo` 是纯函数包：不访问网络、不访问数据库、不读环境变量，方便算法同学单测；
-- `ai` 只实现评分能力，不允许直接改数据库或抓取。
+- `platforms` 只实现聊天/评分能力，不允许直接改数据库或抓取；配置来自 `GEO_PLATFORM` 与对应 Key/Model 环境变量。
 
 ---
 
@@ -132,13 +142,16 @@ AIGEO/
 │   ├── app/schemas/              # Pydantic 契约模型
 │   ├── app/core/                 # 用例编排：pipeline / queue / 序列化 / URL
 │   ├── app/crawler/              # 抓取、robots、限速、解析
-│   ├── app/geo/                  # 算法包：text / features / rules（算法同学）
-│   ├── app/ai/                   # AI 适配器与工厂（算法/后端共管）
+│   ├── app/geo/                  # 算法包：text / features / rules / methods / pwc / optimize（算法同学）
+│   ├── app/platforms/            # 多平台适配器与评分降级（算法/后端共管）
+│   ├── app/indexing/             # llms.txt / sitemap.xml / robots.txt 生成与校验
 │   ├── app/worker/               # 队列消费进程
-│   ├── app/db/                   # 模型与建表
+│   ├── app/db/ + alembic/        # 模型与迁移
+│   ├── eval/                     # 21 条改写评测集与报告
 │   └── tests/                    # 单测 + 集成 + 契约一致性（测试同学）
 ├── packages/frontend/            # 前端包（前端同学）
-│   ├── src/api.ts / types.ts     # 契约客户端与类型
+│   ├── src/api/ / types.ts       # 契约客户端与类型
+│   ├── src/pages/                # 控制台/报告/趋势/收录/批量
 │   ├── src/components/           # 展示组件
 │   └── src/App.tsx / styles.css  # 页面编排与样式
 └── infra（当前仅有 nginx 配置于 frontend）
@@ -148,7 +161,7 @@ AIGEO/
 
 - Python 文件/变量 `snake_case`，类 `PascalCase`；TypeScript 组件 `PascalCase`，其余 `camelCase`；
 - **HTTP JSON 与数据库字段统一 `snake_case`**，前端类型保持同名字段，避免映射层；
-- 表名复数（`audits`、`audit_events`、`worker_heartbeats`）；
+- 表名复数（`audits`、`audit_events`、`worker_heartbeats`、`batch_jobs`）；
 - 错误码大写下划线（`ROBOTS_DISALLOWED`），规则 ID 小写下划线（`word_count`）；
 - 时间一律 UTC，序列化为 RFC 3339。
 
@@ -157,8 +170,8 @@ AIGEO/
 | 包/目录 | 负责人 | 变更约束 |
 |---|---|---|
 | `contracts/`、`ARCHITECTURE.md`、compose、CI | 架构师 | 破坏性变更需评审并升版本 |
-| `app/api`、`core`、`crawler`、`db`、`worker` | 后端 | 不得改契约字段语义 |
-| `app/geo`、`app/ai` | 算法 | 纯函数；输出必须满足 `ScoringInfo` 契约 |
+| `app/api`、`core`、`crawler`、`db`、`worker`、`indexing` | 后端 | 不得改契约字段语义 |
+| `app/geo`、`app/platforms` | 算法 | 纯函数/适配器；输出必须满足 `ScoringInfo` 契约 |
 | `packages/frontend` | 前端 | 只消费契约，不改后端 |
 | `tests/` | 测试 | 以契约与 README 规则为断言依据 |
 
@@ -233,6 +246,12 @@ AIGEO/
 | POST | `/api/v1/audits` | 创建诊断任务（异步） | 202 + `Location` |
 | GET | `/api/v1/audits` | 最近任务列表（`limit` 1-100） | 200 |
 | GET | `/api/v1/audits/{auditId}` | 任务详情与结果 | 200 / 404 |
+| POST | `/api/v1/audits/{auditId}/retry` | 重新入队失败任务 | 202 / 409 |
+| POST | `/api/v1/batches` | 创建批量诊断（同批 URL 去重，并发受控） | 202 + `Location` |
+| GET | `/api/v1/batches/{batchId}` | 批量进度与成员任务 | 200 / 404 |
+| GET | `/api/v1/metrics/queue` | 队列与 Worker 指标 | 200 |
+| POST | `/api/v1/indexing/generate` | 生成三类收录文件内容 | 200 |
+| POST | `/api/v1/indexing/validate` | 校验站点收录文件可访问性与格式 | 200 |
 
 ### 7.3 错误信封与错误码
 
@@ -268,13 +287,15 @@ AIGEO/
 - `ai.mode`：`local_heuristic | external`；调用失败时回退 `local_heuristic` 且 `ai.degraded=true`；
 - `scoring.breakdown`：逐条规则得分，`earned_points` 之和等于 `programmatic_score`；
 - `scoring.issues`：问题清单，`points_lost` 为 0 的结构性问题只提示不扣分；
+- `scoring.scoring_version`：算法版本（方法诊断/PWC/改写），当前 `1.1.0`；
+- `scoring.methods`：README §2 九种方法的覆盖度、风险标记与证据，属于诊断指标，不进入最终分；
 - `result` 仅在 `succeeded` 时非空；失败时通过 `error.code/message` 展示。
 
 ### 7.5 三人并行开发约定
 
 - **后端**：只实现契约，不自行新增字段；新增字段先改 `openapi.yaml` + Pydantic 模型 + 前端 `types.ts`，三处同一 PR；
 - **前端**：以 `contracts/openapi.yaml` 与 `src/types.ts` 为准，不依赖后端实现细节；所有状态（排队/执行/失败/降级）都要有 UI；
-- **算法**：只改 `app/geo` 与 `app/ai`，输出必须能被 `ScoringInfo` 校验；规则 ID 与 `method_ref` 保持稳定，便于趋势对比；
+- **算法**：只改 `app/geo` 与 `app/platforms`，输出必须能被 `ScoringInfo` 校验；规则 ID 与 `method_ref` 保持稳定，便于趋势对比；
 - **联调**：后端提供 `GET /api/v1/audits/{id}` 即可独立开发；前端可在无后端时用类型定义做静态页面。
 
 ---
@@ -294,11 +315,16 @@ AIGEO/
 | `ai_mode` / `rules_version` | varchar | 运行模式与规则版本，便于回溯 |
 | `result` | JSON | 完整 `AuditResult`（契约结构） |
 | `error_code` / `error_message` | varchar / text | 失败原因 |
-| `attempts` / `next_attempt_at` | int / timestamp | 重试控制 |
+| `attempts` / `retry_count` / `next_attempt_at` | int / timestamp | 重试控制 |
 | `locked_by` / `locked_at` | varchar / timestamp | 抢占与崩溃恢复 |
+| `batch_id` | uuid | 所属批量任务，可空（单任务为 NULL） |
 | `created_at` / `started_at` / `finished_at` / `updated_at` | timestamp | 时间线 |
 
-索引：`(status, next_attempt_at)` 供队列扫描；`created_at` 供列表；`normalized_url` 供后续同站点聚合。
+索引：`(status, next_attempt_at)` 供队列扫描；`created_at` 供列表；`normalized_url` 供同站点聚合；`batch_id` 供批量进度统计。
+
+**batch_jobs**：批量诊断批次（`id`、`max_concurrency`、`created_at`、`updated_at`），成员任务通过 `audits.batch_id` 关联。
+
+建表统一走 Alembic（`packages/backend/alembic/versions`），`init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
 
@@ -403,12 +429,13 @@ queued ──claim──▶ running ──成功──▶ succeeded
 
 ## 12. 安全与配置
 
-- 无硬编码密钥：AI Key 仅从环境变量注入；`.env` 被 `.gitignore` 忽略；`.env.example` 只有空值。
+- 无硬编码密钥：平台 Key 仅从环境变量注入（`GEO_<PLATFORM>_API_KEY`）；`.env` 被 `.gitignore` 忽略；`.env.example` 只有空值。
 - SSRF 防护：URL 校验 + DNS 结果校验 + 每跳重定向复检；仅本地调试可显式放开内网。
 - 错误响应不暴露堆栈；服务端日志记录完整异常。
 - CORS 白名单来自 `CORS_ORIGINS`；Docker 部署由 nginx 同源代理。
 - 不持久化正文，只存特征、命中词与结构化诊断结果。
-- 生产建议：关闭 `/docs`、前置鉴权与入站限流、PostgreSQL 独立账号（当前骨架未实现，列入后续）。
+- 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
+- 生产建议：关闭 `/docs`、前置反向代理限流、PostgreSQL 独立账号。
 
 ---
 
@@ -442,6 +469,8 @@ make contract
 - 前端提交 URL 后 1-3 秒内看到进度与结果；
 - 提交 `robots.txt` 禁止的路径返回 `ROBOTS_DISALLOWED`；
 - 无 AI Key 时 `ai.mode=local_heuristic`、`weights={programmatic:1, ai:0}`；
+- 批量诊断可创建并返回批次进度；
+- 收录文件生成后可写入站点根目录，`validate` 由 404 转为三项全部通过；
 - 所有测试通过，契约校验通过。
 
 ---
@@ -470,13 +499,21 @@ make contract
 
 依赖关系：P2 依赖 P1 的站点模型；P3 依赖 P2 的可见度指标；P4 依赖 P2/P3 的数据结构。
 
+当前进度（integration 分支）：
+
+- P1：生成与校验已实现（`/indexing/generate`、`/indexing/validate`），JSON-LD 生成器与索引提交未做；
+- P2：四种平台适配器 + 本地降级、引用抽取与 PWC 已实现，真实平台调用需配置 Key；
+- P3：规则式改写管线与 21 条评测集已完成，LLM 改写与人工审核流未做；
+- P4：趋势页基于诊断记录聚合已可用，定时快照与告警未做；
+- P5：Alembic 迁移已落地，静态化与分布式限速未做。
+
 ---
 
 ## 16. 分工与契约边界
 
-- **后端**：维护 API/队列/抓取；下一阶段优先做 Alembic 迁移、鉴权、入站限流、Retry-After、指标与告警；不得修改 `ScoringInfo` 语义。
-- **前端**：完善报告交互（规则筛选、趋势占位、错误态）、移动端；只依赖契约，不直接拼后端内部字段。
-- **算法**：扩展 `geo` 规则与 `ai` 适配器，保持纯函数与可单测；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）。
+- **后端**：下一阶段优先做索引提交/验证、定时任务、Retry-After 与告警；不得修改 `ScoringInfo` 语义。
+- **前端**：完善九种方法可视化、改写 diff 审核与移动端；只依赖契约，不直接拼后端内部字段。
+- **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）。
 - **测试**：补充平台适配器 mock、抓取异常矩阵、并发队列、前端 E2E；契约测试作为合并门禁。
 - **架构师**：契约变更评审、阶段验收、性能与安全基线。
 
@@ -491,6 +528,6 @@ make contract
 3. 程序化评分上限 87（忠实 README 加分表），S 级需要接近满分；
 4. 关键词密度是启发式 2-gram，仅展示不评分；
 5. 进程内限速，多 Worker 需外部化（Redis 或 DB 令牌）；
-6. 使用 `create_all` 建表，尚未引入迁移工具；
-7. 无鉴权与入站限流，生产部署前必须补齐；
-8. Docker Compose 需 Docker 24+；当前开发沙箱未安装 Docker，Compose 文件未在该环境实际拉起（本地无容器链路已完整验证）。
+6. Docker Compose 需 Docker 24+；当前开发沙箱未安装 Docker，Compose 文件未在该环境实际拉起（本地无容器链路已完整验证）；
+7. 趋势页当前基于 `audits` 列表与详情做同站点聚合，尚无独立快照表与定时任务；
+8. 改写 Pipeline 为规则式（抽取式 FAQ/DAF/列表化），未接入 LLM 生成与人工审核流。
