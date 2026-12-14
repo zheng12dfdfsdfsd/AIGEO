@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import type { IssueItem } from "../types";
@@ -43,7 +43,7 @@ export function IssuesPanel({ issues, filtered }: Props) {
     <section className="card" aria-label="问题清单">
       <header className="card-header">
         <h2>问题清单</h2>
-        <div className="severity-summary">
+        <div className="button-row">
           {counts.map((item) => (
             <span key={item.severity} className={`badge severity-${item.severity}`}>
               {severityLabel(item.severity)} {item.count}
@@ -51,51 +51,81 @@ export function IssuesPanel({ issues, filtered }: Props) {
           ))}
         </div>
       </header>
-      <p className="muted small card-hint">按严重程度与失分从高到低排列，展开可查看扣分依据。</p>
-      <ul className="issue-list">
-        {sorted.map((issue, index) => {
-          const key = `${issue.rule_id}-${index}`;
-          const expanded = expandedKey === key;
-          return (
-            <li key={key} className={`issue severity-${issue.severity}`}>
-              <button
-                type="button"
-                className="issue-toggle"
-                aria-expanded={expanded}
-                aria-controls={`issue-body-${index}`}
-                onClick={() => setExpandedKey(expanded ? null : key)}
-              >
-                <span className={`badge severity-${issue.severity}`}>
-                  {severityLabel(issue.severity)}
-                </span>
-                <span className="issue-title">{issue.title}</span>
-                <span className="issue-module">{issue.dimension_label}</span>
-                <span className="points-lost">
-                  {issue.points_lost > 0 ? `-${issue.points_lost} 分` : "不扣分"}
-                </span>
-                {expanded ? (
-                  <ChevronUp className="icon icon-muted" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="icon icon-muted" aria-hidden="true" />
-                )}
-              </button>
-              {expanded ? (
-                <div className="issue-body" id={`issue-body-${index}`}>
-                  <div className="issue-block">
-                    <span className="issue-block-label">扣分依据</span>
-                    <p>{issue.detail}</p>
-                  </div>
-                  <div className="issue-block">
-                    <span className="issue-block-label">改进建议</span>
-                    <p>{issue.suggestion}</p>
-                  </div>
-                  <p className="method-ref">方法论：{issue.method_ref}</p>
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+      <p className="card-hint">按严重程度与失分从高到低排列，展开行可查看扣分依据与改进建议。</p>
+      <div className="table-wrap">
+        <table className="data-table issue-table">
+          <thead>
+            <tr>
+              <th scope="col">优先级</th>
+              <th scope="col">问题</th>
+              <th scope="col">模块</th>
+              <th scope="col" className="num">
+                扣分
+              </th>
+              <th scope="col">依据</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((issue, index) => {
+              const key = `${issue.rule_id}-${index}`;
+              const expanded = expandedKey === key;
+              return (
+                <Fragment key={key}>
+                  <tr>
+                    <td>
+                      <span className={`badge severity-${issue.severity}`}>
+                        {severityLabel(issue.severity)}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="issue-main">
+                        <span className="issue-title">{issue.title}</span>
+                      </div>
+                    </td>
+                    <td className="muted">{issue.dimension_label}</td>
+                    <td className="num">{issue.points_lost > 0 ? `-${issue.points_lost}` : "0"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="expand-button"
+                        aria-expanded={expanded}
+                        aria-label={expanded ? "收起扣分依据" : "展开扣分依据"}
+                        onClick={() => setExpandedKey(expanded ? null : key)}
+                      >
+                        {expanded ? (
+                          <ChevronUp className="icon" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="icon" aria-hidden="true" />
+                        )}
+                      </button>
+                    </td>
+                  </tr>
+                  {expanded ? (
+                    <tr className="issue-detail-row">
+                      <td colSpan={5}>
+                        <div className="issue-detail">
+                          <div className="issue-detail-block">
+                            <span className="issue-detail-label">扣分依据</span>
+                            <p>{issue.detail}</p>
+                          </div>
+                          <div className="issue-detail-block">
+                            <span className="issue-detail-label">改进建议</span>
+                            <p>{issue.suggestion}</p>
+                          </div>
+                          <div className="issue-detail-foot">
+                            <span className="muted small">规则 {issue.rule_id}</span>
+                            <span className="method-ref">方法论：{issue.method_ref}</span>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

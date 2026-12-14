@@ -71,7 +71,7 @@ function noteOf(row: BatchRow): string {
 
 export function BatchTable({ rows }: Props) {
   return (
-    <div className="table-scroll">
+    <div className="table-wrap">
       <table className="data-table">
         <thead>
           <tr>

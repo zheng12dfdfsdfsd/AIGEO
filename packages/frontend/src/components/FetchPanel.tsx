@@ -14,64 +14,54 @@ export function FetchPanel({ result }: Props) {
     disabled: "已关闭检查",
   };
 
+  const rows = [
+    { label: "最终 URL", value: result.final_url },
+    { label: "HTTP 状态", value: String(fetch.http_status) },
+    { label: "抓取耗时", value: `${fetch.elapsed_ms} ms` },
+    { label: "响应大小", value: formatBytes(fetch.bytes) },
+    { label: "重试次数", value: String(fetch.attempts - 1) },
+    { label: "内容类型", value: fetch.content_type || "—" },
+    { label: "抓取时间", value: formatDateTime(result.fetched_at) },
+    { label: "页面语言", value: page.lang ?? "未声明" },
+    { label: "Canonical", value: page.canonical ?? "未声明" },
+  ];
+
   return (
-    <section className="card" aria-label="抓取信息">
+    <section className="card" aria-label="抓取与解析">
       <header className="card-header">
         <h2>抓取与解析</h2>
-        <span className="muted">尊重 robots.txt，按主机限速</span>
+        <span className="muted small">尊重 robots.txt，按主机限速</span>
       </header>
-      <dl className="info-grid">
-        <div>
-          <dt>最终 URL</dt>
-          <dd className="break">{result.final_url}</dd>
-        </div>
-        <div>
-          <dt>HTTP 状态</dt>
-          <dd>{fetch.http_status}</dd>
-        </div>
-        <div>
-          <dt>耗时</dt>
-          <dd>{fetch.elapsed_ms} ms</dd>
-        </div>
-        <div>
-          <dt>响应大小</dt>
-          <dd>{formatBytes(fetch.bytes)}</dd>
-        </div>
-        <div>
-          <dt>重试次数</dt>
-          <dd>{fetch.attempts - 1}</dd>
-        </div>
-        <div>
-          <dt>内容类型</dt>
-          <dd className="break">{fetch.content_type || "—"}</dd>
-        </div>
-        <div>
-          <dt>robots.txt</dt>
-          <dd>
-            <span className={`badge ${fetch.robots.allowed ? "badge-ok" : "badge-bad"}`}>
-              {robotsLabel[fetch.robots.status] ?? fetch.robots.status}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>抓取时间</dt>
-          <dd>{formatDateTime(result.fetched_at)}</dd>
-        </div>
-        <div>
-          <dt>页面语言</dt>
-          <dd>{page.lang ?? "未声明"}</dd>
-        </div>
-        <div>
-          <dt>Canonical</dt>
-          <dd className="break">{page.canonical ?? "未声明"}</dd>
-        </div>
-      </dl>
-      <div className="timing-row">
-        <span>抓取 {timings.crawl} ms</span>
-        <span>解析 {timings.parse} ms</span>
-        <span>评分 {timings.score} ms</span>
-        <span>总计 {timings.total} ms</span>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">项目</th>
+              <th scope="col">结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="muted">robots.txt</td>
+              <td>
+                <span className={`badge ${fetch.robots.allowed ? "badge-ok" : "badge-bad"}`}>
+                  {robotsLabel[fetch.robots.status] ?? fetch.robots.status}
+                </span>
+              </td>
+            </tr>
+            {rows.map((row) => (
+              <tr key={row.label}>
+                <td className="muted">{row.label}</td>
+                <td className="break">{row.value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
+      <p className="muted small timing-row-text">
+        阶段耗时：抓取 {timings.crawl} ms · 解析 {timings.parse} ms · 评分 {timings.score} ms ·
+        总计 {timings.total} ms
+      </p>
       {fetch.redirect_chain.length ? (
         <p className="muted small">重定向链路：{fetch.redirect_chain.join(" → ")}</p>
       ) : null}

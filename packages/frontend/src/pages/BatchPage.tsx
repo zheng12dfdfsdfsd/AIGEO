@@ -214,11 +214,46 @@ export function BatchPage() {
         </section>
       ) : (
         <>
+          <div className="stat-row">
+            <div className="stat">
+              <span className="stat-label">任务总数</span>
+              <strong className="stat-value">
+                {total}
+                <span className="stat-unit">个页面</span>
+              </strong>
+              <span className="stat-hint">单次最多 {MAX_URLS} 个</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">已完成</span>
+              <strong className="stat-value">
+                {succeeded}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">已生成诊断报告</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">进行中</span>
+              <strong className="stat-value">
+                {active}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">排队、创建与执行中</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">失败</span>
+              <strong className="stat-value">
+                {failed}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">创建失败或诊断失败</span>
+            </div>
+          </div>
+
           <section className="card" aria-label="任务进度">
             <header className="card-header">
               <h2>任务进度</h2>
               <span className="muted small">
-                已完成 {finished} / {total}
+                已完成 {finished} / {total} · {percent}%
               </span>
             </header>
             <div className="batch-progress">
@@ -232,7 +267,7 @@ export function BatchPage() {
                 <span className="badge badge-ok">成功 {succeeded}</span>
                 <span className="badge badge-bad">失败 {failed}</span>
                 <span className="badge badge-neutral">进行中 {active}</span>
-                <span className="muted small">{percent}%</span>
+                <span>全部完成后可逐条打开报告查看扣分依据</span>
               </div>
             </div>
             {pollError ? (

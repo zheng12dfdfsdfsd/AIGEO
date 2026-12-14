@@ -13,7 +13,7 @@ interface Props {
 
 const WIDTH = 720;
 const HEIGHT = 200;
-const PADDING = { top: 18, right: 18, bottom: 30, left: 38 };
+const PADDING = { top: 16, right: 16, bottom: 28, left: 36 };
 
 export function TrendChart({ title, unit, points, tone, maxValue }: Props) {
   const values = points.map((point) => point.value);
@@ -29,6 +29,11 @@ export function TrendChart({ title, unit, points, tone, maxValue }: Props) {
   });
 
   const linePoints = coords.map((point) => `${point.x},${point.y}`).join(" ");
+  const baseY = PADDING.top + plotHeight;
+  const areaPoints =
+    coords.length > 1
+      ? `${coords[0].x},${baseY} ${linePoints} ${coords[coords.length - 1].x},${baseY}`
+      : "";
   const gridLines = [0, 0.5, 1].map((ratio) => ({
     ratio,
     value: Math.round(max * ratio),
@@ -36,7 +41,10 @@ export function TrendChart({ title, unit, points, tone, maxValue }: Props) {
 
   return (
     <div className="trend-chart">
-      <h3>{title}</h3>
+      <div className="trend-chart-head">
+        <h3>{title}</h3>
+        <span className="trend-chart-unit">单位：{unit.trim()}</span>
+      </div>
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}折线图`}>
         {gridLines.map((line) => {
           const y = PADDING.top + plotHeight * (1 - line.value / max);
@@ -55,6 +63,7 @@ export function TrendChart({ title, unit, points, tone, maxValue }: Props) {
             </g>
           );
         })}
+        {areaPoints ? <polygon className={`chart-area-${tone}`} points={areaPoints} /> : null}
         {coords.length > 1 ? (
           <polyline className={`chart-line chart-line-${tone}`} points={linePoints} />
         ) : null}
@@ -66,7 +75,7 @@ export function TrendChart({ title, unit, points, tone, maxValue }: Props) {
             index === Math.floor((coords.length - 1) / 2);
           return (
             <g key={`${point.label}-${point.x}`}>
-              <circle className={`chart-dot chart-dot-${tone}`} cx={point.x} cy={point.y} r={4}>
+              <circle className={`chart-dot chart-dot-${tone}`} cx={point.x} cy={point.y} r={3.5}>
                 <title>{`${point.label}：${point.value}${unit}`}</title>
               </circle>
               {showLabel ? (

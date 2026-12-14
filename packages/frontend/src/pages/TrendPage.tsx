@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  LoaderCircle,
-  Minus,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, LoaderCircle, Minus, RefreshCw } from "lucide-react";
 
 import { getAudit, listAudits } from "../api/audits";
 import { ApiError, toApiError } from "../api/client";
@@ -32,9 +26,9 @@ interface RunStat {
   severeCount: number;
 }
 
-const MAX_DETAIL_RUNS = 12;
-const MAX_TABLE_ROWS = 20;
+const WINDOW_OPTIONS = [5, 10, 20];
 const LIST_LIMIT = 100;
+const MAX_TABLE_ROWS = 20;
 
 function groupByOrigin(items: AuditSummary[]): SiteGroup[] {
   const map = new Map<string, AuditSummary[]>();
@@ -78,6 +72,7 @@ export function TrendPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [selectedOrigin, setSelectedOrigin] = useState("");
+  const [windowSize, setWindowSize] = useState(10);
   const [stats, setStats] = useState<Record<string, RunStat>>({});
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -125,7 +120,7 @@ export function TrendPage() {
     }
     const targets = selected.items
       .filter((item) => item.status === "succeeded")
-      .slice(0, MAX_DETAIL_RUNS);
+      .slice(0, MAX_TABLE_ROWS);
     if (targets.length === 0) {
       setStats({});
       setStatsLoading(false);
@@ -211,7 +206,7 @@ export function TrendPage() {
   const succeeded = (selected?.items ?? []).filter(
     (item) => item.status === "succeeded" && item.score !== null,
   );
-  const chronological = [...succeeded].slice(0, MAX_DETAIL_RUNS).reverse();
+  const chronological = [...succeeded].slice(0, windowSize).reverse();
   const latest = chronological[chronological.length - 1] ?? null;
   const previous = chronological[chronological.length - 2] ?? null;
   const scoreDelta =
@@ -219,9 +214,9 @@ export function TrendPage() {
       ? latest.score - previous.score
       : null;
 
-  const issueRuns = chronological.filter((item) => stats[item.id]);
-  const latestIssues = issueRuns[issueRuns.length - 1] ?? null;
-  const previousIssues = issueRuns[issueRuns.length - 2] ?? null;
+  const issueRuns = [...chronological].reverse().filter((item) => stats[item.id]);
+  const latestIssues = issueRuns[0] ?? null;
+  const previousIssues = issueRuns[1] ?? null;
   const issueDelta =
     latestIssues && previousIssues
       ? stats[latestIssues.id].issueCount - stats[previousIssues.id].issueCount
@@ -238,10 +233,12 @@ export function TrendPage() {
     label: chartLabel(item),
     value: item.score ?? 0,
   }));
-  const issuePoints = issueRuns.map((item) => ({
-    label: chartLabel(item),
-    value: stats[item.id].issueCount,
-  }));
+  const issuePoints = chronological
+    .filter((item) => stats[item.id])
+    .map((item) => ({
+      label: chartLabel(item),
+      value: stats[item.id].issueCount,
+    }));
 
   return (
     <div className="stack">
@@ -249,21 +246,25 @@ export function TrendPage() {
         <div>
           <h1>趋势分析</h1>
           <p className="page-subtitle">
-            同一站点最近 {MAX_DETAIL_RUNS} 次已完成诊断的分数与问题数变化，数据来自最近 {LIST_LIMIT} 条记录。
+            同一站点最近 {windowSize} 次已完成诊断的分数与问题数变化，数据来自最近 {LIST_LIMIT} 条记录。
           </p>
         </div>
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => setReloadKey((value) => value + 1)}
-        >
-          <RefreshCw className="icon" aria-hidden="true" />
-          刷新
-        </button>
+        <div className="page-head-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setReloadKey((value) => value + 1)}
+          >
+            <RefreshCw className="icon" aria-hidden="true" />
+            刷新
+          </button>
+        </div>
       </div>
 
-      <section className="card trend-toolbar">
-        <label htmlFor="site-select">选择站点</label>
+      <section className="card trend-toolbar" aria-label="统计范围">
+        <label htmlFor="site-select" className="small muted">
+          选择站点
+        </label>
         <select
           id="site-select"
           value={activeOrigin}
@@ -275,6 +276,20 @@ export function TrendPage() {
             </option>
           ))}
         </select>
+        <span className="trend-toolbar-label">统计范围</span>
+        <div className="segmented" role="group" aria-label="统计范围">
+          {WINDOW_OPTIONS.map((size) => (
+            <button
+              key={size}
+              type="button"
+              className={`segmented-item ${windowSize === size ? "segmented-item-active" : ""}`}
+              aria-pressed={windowSize === size}
+              onClick={() => setWindowSize(size)}
+            >
+              最近 {size} 次
+            </button>
+          ))}
+        </div>
         <span className="muted small">共 {groups.length} 个站点有诊断记录</span>
       </section>
 
@@ -292,41 +307,42 @@ export function TrendPage() {
         </section>
       ) : (
         <>
-          <div className="trend-summary">
-            <div className="summary-item">
-              <span className="summary-label">最新得分</span>
-              <strong className="summary-value">
+          <div className="stat-row">
+            <div className="stat">
+              <span className="stat-label">最新得分</span>
+              <strong className="stat-value">
                 {latest?.score ?? "—"}
                 {latest ? (
-                  <span className={`score-chip ${gradeClass(latest.grade)}`}>{latest.grade}</span>
+                  <span className={`grade-tag ${gradeClass(latest.grade)}`}>{latest.grade}</span>
                 ) : null}
               </strong>
-              <span className="summary-hint">完成于 {formatDateTime(latest?.finished_at ?? null)}</span>
+              <span className="stat-hint">完成于 {formatDateTime(latest?.finished_at ?? null)}</span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">较上次得分</span>
-              <strong className={`summary-value ${deltaClass(scoreDelta, false)}`}>
+            <div className="stat">
+              <span className="stat-label">较上次得分</span>
+              <strong className={`stat-value ${deltaClass(scoreDelta, false)}`}>
                 <DeltaIcon delta={scoreDelta} />
                 {deltaText(scoreDelta)}
               </strong>
-              <span className="summary-hint">上次得分 {previous?.score ?? "—"}</span>
+              <span className="stat-hint">上次得分 {previous?.score ?? "—"}</span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">最新问题数</span>
-              <strong className="summary-value">
+            <div className="stat">
+              <span className="stat-label">最新问题数</span>
+              <strong className="stat-value">
                 {latestIssues ? stats[latestIssues.id].issueCount : "—"}
+                <span className="stat-unit">条</span>
               </strong>
-              <span className="summary-hint">
-                其中严重问题 {latestIssues ? stats[latestIssues.id].severeCount : "—"} 条
+              <span className="stat-hint">
+                其中严重与高优先级 {latestIssues ? stats[latestIssues.id].severeCount : "—"} 条
               </span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">较上次问题数</span>
-              <strong className={`summary-value ${deltaClass(issueDelta, true)}`}>
+            <div className="stat">
+              <span className="stat-label">较上次问题数</span>
+              <strong className={`stat-value ${deltaClass(issueDelta, true)}`}>
                 <DeltaIcon delta={issueDelta} />
                 {deltaText(issueDelta)}
               </strong>
-              <span className="summary-hint">问题数越少越好</span>
+              <span className="stat-hint">问题数越少越好</span>
             </div>
           </div>
 
@@ -355,8 +371,8 @@ export function TrendPage() {
               <span className="muted small">横轴为诊断完成时间</span>
             </header>
             <div className="chart-grid-wrap">
-              <TrendChart title="总分变化" unit=" 分" points={scorePoints} tone="score" maxValue={100} />
-              <TrendChart title="问题数变化" unit=" 条" points={issuePoints} tone="issues" />
+              <TrendChart title="总分变化" unit="分" points={scorePoints} tone="score" maxValue={100} />
+              <TrendChart title="问题数变化" unit="条" points={issuePoints} tone="issues" />
             </div>
           </section>
         </>
@@ -365,18 +381,24 @@ export function TrendPage() {
       <section className="card" aria-label="诊断记录">
         <header className="card-header">
           <h2>诊断记录</h2>
-          <span className="muted small">按创建时间倒序</span>
+          <span className="muted small">按创建时间倒序，最多展示 {MAX_TABLE_ROWS} 条</span>
         </header>
-        <div className="table-scroll">
+        <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
                 <th scope="col">诊断时间</th>
                 <th scope="col">状态</th>
-                <th scope="col">得分</th>
+                <th scope="col" className="num">
+                  得分
+                </th>
                 <th scope="col">等级</th>
-                <th scope="col">问题数</th>
-                <th scope="col">严重问题</th>
+                <th scope="col" className="num">
+                  问题数
+                </th>
+                <th scope="col" className="num">
+                  严重问题
+                </th>
                 <th scope="col">报告</th>
               </tr>
             </thead>
@@ -389,15 +411,15 @@ export function TrendPage() {
                     <td>
                       <span className={`badge status-${item.status}`}>{statusLabel(item.status)}</span>
                     </td>
-                    <td>{item.score ?? "—"}</td>
+                    <td className="num">{item.score ?? "—"}</td>
                     <td>
                       {item.grade ? (
                         <span className={`score-chip ${gradeClass(item.grade)}`}>{item.grade}</span>
                       ) : (
-                        "—"
+                        <span className="muted">—</span>
                       )}
                     </td>
-                    <td>
+                    <td className="num">
                       {item.status === "succeeded"
                         ? stat
                           ? stat.issueCount
@@ -406,7 +428,7 @@ export function TrendPage() {
                             : "—"
                         : "—"}
                     </td>
-                    <td>
+                    <td className="num">
                       {item.status === "succeeded"
                         ? stat
                           ? stat.severeCount
