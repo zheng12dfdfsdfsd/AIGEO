@@ -18,6 +18,7 @@ dependencies = [
     "beautifulsoup4>=4.12,<5.0",
     "protego>=0.3,<1.0",
     "alembic>=1.13,<2.0",
+    "cryptography>=42,<46",
 ]
 
 [project.optional-dependencies]

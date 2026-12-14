@@ -503,6 +503,7 @@ def _stored_audit_text(session, audit_ids: list[str]) -> str:
                 {
                     "url": row.url,
                     "normalized_url": row.normalized_url,
+                    "fetch_url_sealed": row.fetch_url_sealed,
                     "result": row.result,
                 }
                 for row in audits

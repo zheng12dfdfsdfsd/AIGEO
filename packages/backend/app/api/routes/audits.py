@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Query, Response
 
 from app.api.errors import ApiError
+from app.config import get_settings
 from app.core.audit_service import (
     add_event,
     get_audit,
@@ -16,7 +17,8 @@ from app.core.audit_service import (
     serialize_summary,
 )
 from app.core.redaction import redact_url
-from app.core.urls import normalize_url, remember_fetch_url
+from app.core.url_seal import requires_seal, seal_url
+from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit
 from app.db.session import session_scope
@@ -43,13 +45,22 @@ def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummar
     except InvalidUrlError as exc:
         raise ApiError(422, exc.code, exc.message) from exc
 
+    seal_key = get_settings().geo_url_seal_key
+    if requires_seal(normalized.url) and not seal_key:
+        raise ApiError(
+            422,
+            "URL_SEAL_KEY_REQUIRED",
+            "未配置 GEO_URL_SEAL_KEY，无法执行带签名参数的 URL",
+        )
+
     audit_id = str(uuid.uuid4())
     with session_scope() as session:
         audit = Audit(
             id=audit_id,
-            # 落库一律脱敏；抓取用的完整 URL 只保留在内存里。
+            # 展示字段一律脱敏；可执行地址只以密文形态落库。
             url=redact_url(raw_url),
             normalized_url=redact_url(normalized.url),
+            fetch_url_sealed=seal_url(normalized.url, seal_key) if seal_key else None,
             status="queued",
             stage="queued",
         )
@@ -58,7 +69,6 @@ def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummar
         session.flush()
         summary = serialize_summary(audit)
 
-    remember_fetch_url(audit_id, raw_url)
     response.headers["Location"] = f"/api/v1/audits/{audit_id}"
     return summary
 

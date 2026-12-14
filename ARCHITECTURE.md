@@ -338,7 +338,8 @@ AIGEO/
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `id` | uuid | 主键 |
-| `url` / `normalized_url` | text | 原始地址 / 规范化地址 |
+| `url` / `normalized_url` | text | 原始地址 / 规范化地址（均为脱敏值） |
+| `fetch_url_sealed` | text | 可执行地址密文（Fernet），仅 Worker 解密抓取，不对外暴露 |
 | `status` / `stage` | varchar | 状态机；`stage` 用于进度展示 |
 | `score` / `grade` | int / varchar | 冗余字段，列表页免解析 JSON |
 | `ai_mode` / `rules_version` | varchar | 运行模式与规则版本，便于回溯 |
@@ -483,7 +484,7 @@ queued ──claim──▶ running ──成功──▶ succeeded
 - 不持久化正文，只存特征、命中词与结构化诊断结果。
 - 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
 - 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`；覆盖 `sig` / `sign` / `x-signature` / `api_sig` 等变体，并排除 `design` / `assign` 等正常词。
-- URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数；抓取使用仅在内存中传递的原始 URL，历史数据在序列化出口脱敏。
+- URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数。原始 URL 用 `GEO_URL_SEAL_KEY`（Fernet/AES-GCM）加密后单独存 `audits.fetch_url_sealed`，Worker 解密后抓取，密文列不进契约响应；解密失败按不可执行失败处理（`URL_SEAL_DECRYPT_FAILED`），不回退到脱敏地址；未配置密钥时拒绝带签名参数的 URL（`URL_SEAL_KEY_REQUIRED`）。历史数据在序列化出口脱敏。
 - 平台测量单次调用有总时限（含重试与退避，`GEO_MEASUREMENT_CALL_DEADLINE_SECONDS`），超时返回 `PLATFORM_TIMEOUT` 且不继续重试。
 - 测量幂等：同一问题集最多一个 `queued/running` 快照，由部分唯一索引 `uq_measurement_snapshots_active` 兜底，重复提交复用快照并返回 `Idempotent-Replay: true`。
 - SSE 中断标记：`measurement_runs.truncated` 与 `measurement_answers.truncated` 落库，快照/单元格状态为 `partial`，前端显示“中断/不完整”。
@@ -497,6 +498,8 @@ queued ──claim──▶ running ──成功──▶ succeeded
 ### 13.1 Docker Compose（交付要求的一条命令）
 
 ```bash
+# 非本地环境必须配置可执行地址加密密钥（API 与 Worker 必须一致），否则启动失败
+export GEO_URL_SEAL_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 docker compose up --build -d
 # 前端      http://localhost:8080
 # 后端 API  http://localhost:8000

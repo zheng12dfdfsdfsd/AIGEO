@@ -30,7 +30,12 @@ router = APIRouter(prefix="/batches", tags=["batches"])
 )
 def create_batch_job(payload: BatchCreateRequest, response: Response) -> BatchCreateResponse:
     with session_scope() as session:
-        batch, rejected = create_batch(session, payload.urls, payload.max_concurrency)
+        batch, rejected = create_batch(
+            session,
+            payload.urls,
+            payload.max_concurrency,
+            seal_key=get_settings().geo_url_seal_key,
+        )
         if batch is None:
             detail = "；".join(f"{item.url}：{item.message}" for item in rejected[:3])
             raise ApiError(422, "INVALID_URL", f"没有可入队的有效 URL（{detail}）")

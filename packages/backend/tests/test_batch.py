@@ -8,6 +8,7 @@ from app.core.pipeline import AuditPipeline
 from app.core.queue import claim_next
 from app.db.models import Audit
 from app.db.session import session_scope
+from tests.conftest import URL_SEAL_KEY
 
 
 def _execute(audit_id: str) -> None:
@@ -102,7 +103,10 @@ def test_batch_rejects_empty_urls(client) -> None:
 def test_batch_concurrency_is_capped(fresh_db, sample_site: str) -> None:
     with session_scope() as session:
         batch, rejected = create_batch(
-            session, [f"{sample_site}/article", f"{sample_site}/thin"], 1
+            session,
+            [f"{sample_site}/article", f"{sample_site}/thin"],
+            1,
+            seal_key=URL_SEAL_KEY,
         )
     assert batch is not None
     assert rejected == []

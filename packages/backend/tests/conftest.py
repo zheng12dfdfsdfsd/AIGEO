@@ -22,6 +22,9 @@ os.environ["WORKER_HEARTBEAT_STALE_SECONDS"] = "30"
 # 测试环境默认关闭鉴权与限流；需要验证时用独立 Settings 构建应用
 os.environ["AUTH_ENABLED"] = "false"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+# 固定测试密钥（Fernet base64url 32 字节），仅用于本地测试，不是真实凭据。
+URL_SEAL_KEY = "W-0AVBqgY9zVUd18DMlb701H5MVKbiHZ0fk2tTMtkoY="
+os.environ["GEO_URL_SEAL_KEY"] = URL_SEAL_KEY
 
 import pytest  # noqa: E402
 

@@ -69,6 +69,10 @@ async def _consumer(
 async def run() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
+    if not settings.geo_url_seal_key:
+        logger.warning(
+            "未配置 GEO_URL_SEAL_KEY：带签名参数的 URL 将被拒绝（本地调试模式）"
+        )
     init_db()
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     pipeline = AuditPipeline(settings)

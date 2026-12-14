@@ -11,7 +11,7 @@ from app.alerts.rules import evaluate_audit_score_change
 from app.config import Settings
 from app.core.audit_service import add_event
 from app.core.redaction import redact_text, redact_url
-from app.core.urls import take_fetch_url
+from app.core.url_seal import UrlSealError, is_redacted_url, open_sealed_url
 from app.crawler.errors import CrawlError
 from app.crawler.fetcher import PageFetcher
 from app.crawler.parser import parse_html
@@ -43,21 +43,56 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+class _UrlUnavailable(Exception):
+    """任务地址不可执行：密文缺失、解密失败或只剩脱敏地址。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 class AuditPipeline:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._fetcher = PageFetcher(settings)
         self._platform: ChatPlatform = platform_from_env()
 
+    def _executable_url(self, audit: Audit) -> str:
+        """解密可执行地址；任何失败都按不可执行处理，不回退到脱敏地址。"""
+        sealed = audit.fetch_url_sealed
+        seal_key = (self._settings.geo_url_seal_key or "").strip()
+        if sealed:
+            if not seal_key:
+                raise _UrlUnavailable(
+                    "URL_SEAL_KEY_MISSING", "未配置 GEO_URL_SEAL_KEY，无法解密可执行地址"
+                )
+            try:
+                return open_sealed_url(sealed, seal_key)
+            except UrlSealError as exc:
+                raise _UrlUnavailable(
+                    "URL_SEAL_DECRYPT_FAILED",
+                    "可执行地址解密失败（密钥不匹配或密文被篡改），任务不可执行",
+                ) from exc
+        if is_redacted_url(audit.url):
+            raise _UrlUnavailable("URL_SEAL_MISSING", "可执行地址缺失，任务不可执行")
+        # 兼容历史数据与未配置密钥时的无凭据 URL：落库地址本身就是可执行地址。
+        return audit.url
+
     async def execute(self, audit_id: str) -> None:
         started = time.monotonic()
-        with session_scope() as session:
-            audit = session.get(Audit, audit_id)
-            if audit is None:
-                logger.error("任务不存在：%s", audit_id)
-                return
-            url = take_fetch_url(audit_id) or audit.url
-            self._stage(session, audit, "crawl", "开始抓取页面")
+        try:
+            with session_scope() as session:
+                audit = session.get(Audit, audit_id)
+                if audit is None:
+                    logger.error("任务不存在：%s", audit_id)
+                    return
+                url = self._executable_url(audit)
+                self._stage(session, audit, "crawl", "开始抓取页面")
+        except _UrlUnavailable as exc:
+            logger.warning("任务 %s 地址不可执行：%s", audit_id, exc.code)
+            self._fail(audit_id, exc.code, exc.message, False)
+            return
 
         try:
             crawl_started = time.monotonic()

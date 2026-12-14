@@ -9,26 +9,28 @@ from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event, as_utc, serialize_summary
 from app.core.redaction import redact_text, redact_url
-from app.core.urls import normalize_url, remember_fetch_url
+from app.core.url_seal import requires_seal, seal_url
+from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit, BatchJob
 from app.schemas.batch import BatchDetail, BatchRejectedItem, BatchSummary
 
+_SEAL_KEY_REQUIRED_MESSAGE = "未配置 GEO_URL_SEAL_KEY，无法执行带签名参数的 URL"
+
 
 def create_batch(
-    session: Session, urls: list[str], max_concurrency: int
+    session: Session, urls: list[str], max_concurrency: int, *, seal_key: str
 ) -> tuple[BatchJob | None, list[BatchRejectedItem]]:
     """逐条校验 URL：非法条目返回失败原因，合法条目去重后入队。
 
     全部非法时不创建批次，返回 ``None`` 与失败清单。
     """
-    unique: dict[str, str] = {}
+    unique: dict[str, tuple[str, str | None]] = {}
     rejected: list[BatchRejectedItem] = []
     for raw in urls:
         value = raw.strip()
         try:
-            # 用脱敏后的规范化地址去重，避免仅签名不同造成重复任务。
-            normalized = redact_url(normalize_url(value).url)
+            normalized = normalize_url(value).url
         except InvalidUrlError as exc:
             rejected.append(
                 BatchRejectedItem(
@@ -36,7 +38,21 @@ def create_batch(
                 )
             )
             continue
-        unique.setdefault(normalized, value)
+        if requires_seal(normalized) and not seal_key:
+            rejected.append(
+                BatchRejectedItem(
+                    url=redact_url(value),
+                    code="URL_SEAL_KEY_REQUIRED",
+                    message=_SEAL_KEY_REQUIRED_MESSAGE,
+                )
+            )
+            continue
+        # 用脱敏后的规范化地址去重，避免仅签名不同造成重复任务。
+        safe_normalized = redact_url(normalized)
+        unique.setdefault(
+            safe_normalized,
+            (value, seal_url(normalized, seal_key) if seal_key else None),
+        )
 
     if not unique:
         return None, rejected
@@ -45,19 +61,19 @@ def create_batch(
     session.add(batch)
     session.flush()
 
-    for normalized, raw in unique.items():
-        # 落库一律脱敏；抓取用的完整 URL 只保留在内存里。
+    for safe_normalized, (raw, sealed) in unique.items():
+        # 展示字段一律脱敏；可执行地址只以密文形态落库。
         audit = Audit(
             id=str(uuid.uuid4()),
             url=redact_url(raw),
-            normalized_url=normalized,
+            normalized_url=safe_normalized,
+            fetch_url_sealed=sealed,
             status="queued",
             stage="queued",
             batch_id=batch.id,
         )
         session.add(audit)
         add_event(session, audit, stage="queued", status="queued", message="批量任务已入队")
-        remember_fetch_url(audit.id, raw)
     session.flush()
     return batch, rejected
 

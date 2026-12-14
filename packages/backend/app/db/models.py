@@ -23,6 +23,8 @@ class Audit(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     url: Mapped[str] = mapped_column(Text, nullable=False)
     normalized_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # 可执行地址密文（Fernet），仅供 Worker 解密抓取；不对外暴露。
+    fetch_url_sealed: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
     stage: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
 

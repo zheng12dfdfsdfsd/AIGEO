@@ -2,8 +2,10 @@
 
 from functools import lru_cache
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.url_seal import validate_seal_key
 
 
 class Settings(BaseSettings):
@@ -17,6 +19,10 @@ class Settings(BaseSettings):
 
     # 数据库：默认 SQLite 便于本地零依赖启动；docker-compose 使用 PostgreSQL
     database_url: str = "sqlite:///./data/geo.db"
+
+    # 可执行地址加密密钥（Fernet，base64url 的 32 字节）：从 GEO_URL_SEAL_KEY 读取。
+    # 未配置时允许本地启动，但带签名参数的 URL 会被拒绝，不做静默降级。
+    geo_url_seal_key: str = ""
 
     # 抓取
     crawler_user_agent: str = (
@@ -59,6 +65,23 @@ class Settings(BaseSettings):
     alert_rank_delta_threshold: float = Field(default=1.0, ge=0.0)
 
     log_level: str = "INFO"
+
+    @field_validator("geo_url_seal_key")
+    @classmethod
+    def _validate_seal_key(cls, value: str) -> str:
+        # 配置了密钥就必须合法：进程启动时直接失败，避免带病运行。
+        validate_seal_key(value)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_url_seal_policy(self) -> "Settings":
+        # 本地调试允许无密钥启动（带签名参数的 URL 会被拒绝）；
+        # 其余环境（docker/production/staging…）缺失密钥直接启动失败。
+        if not self.geo_url_seal_key and self.app_env not in {"local", "test", "development"}:
+            raise ValueError(
+                "GEO_URL_SEAL_KEY 缺失：非本地环境必须配置可执行地址加密密钥"
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_auth(self) -> "Settings":

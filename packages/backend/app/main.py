@@ -25,6 +25,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         configure_logging(settings.log_level)
+        if not settings.geo_url_seal_key:
+            logging.getLogger(__name__).warning(
+                "未配置 GEO_URL_SEAL_KEY：带签名参数的 URL 将被拒绝（本地调试模式）"
+            )
         if settings.app_env != "test":
             try:
                 init_db()
