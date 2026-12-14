@@ -30,17 +30,12 @@ export function IndexingFileCard({ file }: Props) {
   }
 
   return (
-    <article className="card file-card">
-      <header className="file-head">
-        <div className="file-title">
-          <h3>{file.name}</h3>
-          <span className="file-path">{file.path}</span>
-        </div>
-        <span className={`badge file-status file-status-${file.status}`}>
-          {STATUS_LABEL[file.status]}
-        </span>
-      </header>
-      <p className="muted small">{file.summary}</p>
+    <div>
+      <div className="file-summary">
+        <span className={`badge file-status-${file.status}`}>{STATUS_LABEL[file.status]}</span>
+        <span className="file-path">{file.path}</span>
+        <span>{file.summary}</span>
+      </div>
       <div className="code-toolbar">
         <span className="muted small">{file.status === "deployed" ? "线上内容" : "建议内容"}</span>
         <button type="button" className="ghost-button" onClick={handleCopy}>
@@ -49,13 +44,13 @@ export function IndexingFileCard({ file }: Props) {
           ) : (
             <Copy className="icon" aria-hidden="true" />
           )}
-          {copied ? "已复制" : "复制"}
+          {copied ? "已复制" : "复制内容"}
         </button>
       </div>
       <pre className="code-block">
         <code>{file.content}</code>
       </pre>
       {copyError ? <p className="inline-error">复制失败，请手动选择文本复制。</p> : null}
-    </article>
+    </div>
   );
 }

@@ -130,30 +130,38 @@ export function ReportPage({ auditId }: Props) {
           </a>
           <h1>诊断报告</h1>
           <p className="page-subtitle break">{detail.url}</p>
+          <div className="page-meta">
+            <span className={`badge status-${detail.status}`}>{statusLabel(detail.status)}</span>
+            <span>任务 {detail.id.slice(0, 8)}</span>
+            <span>创建于 {formatDateTime(detail.created_at)}</span>
+            <span>完成于 {formatDateTime(detail.finished_at)}</span>
+          </div>
         </div>
-        <div className="page-head-meta">
-          <span className={`badge status-${detail.status}`}>{statusLabel(detail.status)}</span>
-          <span className="muted small">任务 {detail.id.slice(0, 8)}</span>
-          <span className="muted small">创建于 {formatDateTime(detail.created_at)}</span>
+        <div className="page-head-actions">
+          <button type="button" className="secondary-button" onClick={reload}>
+            刷新结果
+          </button>
         </div>
       </div>
 
-      <section className="card status-card">
-        <header className="card-header">
-          <h2>诊断进度</h2>
-          <span className="muted small">
-            {detail.finished_at ? `完成于 ${formatDateTime(detail.finished_at)}` : "任务执行中"}
-          </span>
-        </header>
-        <ProgressSteps audit={detail} />
-        {running ? <p className="muted small">正在执行，结果会自动更新，无需手动刷新。</p> : null}
-        {detail.error ? (
-          <div className="alert alert-error" role="alert">
-            <strong>{detail.error.code}</strong>
-            <span>{detail.error.message}</span>
-          </div>
-        ) : null}
-      </section>
+      {running || detail.status === "failed" ? (
+        <section className="card" aria-label="诊断进度">
+          <header className="card-header">
+            <h2>诊断进度</h2>
+            <span className="muted small">
+              {detail.finished_at ? `完成于 ${formatDateTime(detail.finished_at)}` : "任务执行中"}
+            </span>
+          </header>
+          <ProgressSteps audit={detail} />
+          {running ? <p className="muted small">正在执行，结果会自动更新，无需手动刷新。</p> : null}
+          {detail.error ? (
+            <div className="alert alert-error" role="alert">
+              <strong>{detail.error.code}</strong>
+              <span>{detail.error.message}</span>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {detail.status === "failed" ? (
         <section className="card">
@@ -168,16 +176,10 @@ export function ReportPage({ auditId }: Props) {
 
       {result ? (
         <>
-          <ScoreCard
-            scoring={result.scoring}
-            ai={result.ai}
-            finishedAt={detail.finished_at}
-            url={result.final_url}
-          />
-
+          <ScoreCard scoring={result.scoring} ai={result.ai} />
           <DimensionScores items={result.scoring.breakdown} />
 
-          <section className="card filter-card" aria-label="按模块筛选">
+          <section className="card" aria-label="按模块筛选">
             <header className="card-header">
               <h2>按模块查看</h2>
               <span className="muted small">筛选同时作用于问题清单与规则明细</span>

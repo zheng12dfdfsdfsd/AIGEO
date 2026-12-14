@@ -1,14 +1,60 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowRight, ListChecks } from "lucide-react";
 
 import { createAudit, listAudits } from "../api/audits";
 import { ApiError, toApiError } from "../api/client";
-import { HistoryList } from "../components/HistoryList";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { navigate, reportPath } from "../router";
 import type { AuditSummary } from "../types";
+import { formatDateTime, gradeClass, originOf, statusLabel } from "../utils";
 
-const SAMPLE_URL = "https://example.com";
+const LIST_LIMIT = 100;
+const RECENT_ROWS = 10;
+
+interface SiteRow {
+  origin: string;
+  runs: number;
+  latest: AuditSummary;
+  best: number | null;
+  delta: number | null;
+}
+
+function buildSiteRows(items: AuditSummary[]): SiteRow[] {
+  const map = new Map<string, AuditSummary[]>();
+  for (const item of items) {
+    const origin = originOf(item.url);
+    if (!origin) continue;
+    const group = map.get(origin);
+    if (group) {
+      group.push(item);
+    } else {
+      map.set(origin, [item]);
+    }
+  }
+
+  return [...map.entries()]
+    .map(([origin, group]) => {
+      const ordered = [...group].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
+      const scored = ordered.filter((item) => item.status === "succeeded" && item.score !== null);
+      const latest = ordered[0];
+      const delta =
+        scored.length >= 2 && scored[0].score !== null && scored[1].score !== null
+          ? scored[0].score - scored[1].score
+          : null;
+      return {
+        origin,
+        runs: group.length,
+        latest,
+        best: scored.length
+          ? Math.max(...scored.map((item) => item.score as number))
+          : null,
+        delta,
+      };
+    })
+    .sort((a, b) => new Date(b.latest.created_at).getTime() - new Date(a.latest.created_at).getTime());
+}
 
 export function ConsolePage() {
   const [url, setUrl] = useState("");
@@ -16,6 +62,7 @@ export function ConsolePage() {
   const [submitError, setSubmitError] = useState<ApiError | null>(null);
 
   const [items, setItems] = useState<AuditSummary[]>([]);
+  const [total, setTotal] = useState(0);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<ApiError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -24,15 +71,16 @@ export function ConsolePage() {
     let cancelled = false;
     setListLoading(true);
     setListError(null);
-    listAudits(20)
+    listAudits(LIST_LIMIT)
       .then((data) => {
         if (cancelled) return;
         setItems(data.items);
+        setTotal(data.total);
         setListLoading(false);
       })
       .catch((error) => {
         if (cancelled) return;
-        setListError(toApiError(error, "获取最近诊断失败"));
+        setListError(toApiError(error, "获取诊断记录失败"));
         setListLoading(false);
       });
     return () => {
@@ -41,6 +89,22 @@ export function ConsolePage() {
   }, [reloadKey]);
 
   const reloadList = useCallback(() => setReloadKey((value) => value + 1), []);
+
+  const stats = useMemo(() => {
+    const succeeded = items.filter((item) => item.status === "succeeded");
+    const active = items.filter((item) => item.status === "queued" || item.status === "running");
+    const scores = succeeded.map((item) => item.score).filter((score): score is number => score !== null);
+    return {
+      succeeded: succeeded.length,
+      active: active.length,
+      average: scores.length
+        ? Math.round((scores.reduce((sum, value) => sum + value, 0) / scores.length) * 10) / 10
+        : null,
+    };
+  }, [items]);
+
+  const sites = useMemo(() => buildSiteRows(items), [items]);
+  const recent = items.slice(0, RECENT_ROWS);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,17 +122,28 @@ export function ConsolePage() {
   }
 
   return (
-    <div className="console-grid">
-      <div className="stack">
-        <section className="card hero">
-          <h2>输入一个页面地址，得到可执行的 GEO 诊断</h2>
-          <p className="muted">
-            系统会抓取页面、解析内容特征，并按程序化规则计算 0-100 分，同时给出可落地的改进建议。
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>控制台</h1>
+          <p className="page-subtitle">
+            发起 GEO 诊断，查看站点近期得分与待处理问题。评分由程序化规则计算，配置 AI 后按权重融合。
           </p>
-          <form className="audit-form" onSubmit={handleSubmit}>
-            <label className="sr-only" htmlFor="url-input">
-              待诊断页面地址
-            </label>
+        </div>
+        <div className="page-head-actions">
+          <a className="secondary-button" href="#/batch">
+            <ListChecks className="icon" aria-hidden="true" />
+            批量诊断
+          </a>
+        </div>
+      </div>
+
+      <section className="card" aria-label="发起诊断">
+        <form className="console-form" onSubmit={handleSubmit}>
+          <label htmlFor="url-input" className="small muted">
+            待诊断页面地址
+          </label>
+          <div className="audit-form">
             <input
               id="url-input"
               type="text"
@@ -80,109 +155,255 @@ export function ConsolePage() {
             />
             <button type="submit" className="primary-button" disabled={submitting || !url.trim()}>
               {submitting ? "提交中…" : "开始诊断"}
-              {!submitting ? <ArrowRight className="icon" aria-hidden="true" /> : null}
-            </button>
-          </form>
-          <div className="hero-hints">
-            <span className="muted small">支持 http / https 公网页面，未写协议时自动补全 https</span>
-            <button type="button" className="link-button" onClick={() => setUrl(SAMPLE_URL)}>
-              填入示例
+              {submitting ? null : <ArrowRight className="icon" aria-hidden="true" />}
             </button>
           </div>
-          {submitError ? (
-            <div className="alert alert-error" role="alert">
-              <strong>{submitError.code}</strong>
-              <span>{submitError.message}</span>
+          <div className="form-hint">
+            <span>支持 http / https 公网页面，未写协议时自动补全 https</span>
+            <span>单页诊断约数秒完成，结果自动刷新</span>
+          </div>
+        </form>
+        {submitError ? (
+          <div className="alert alert-error" role="alert">
+            <strong>{submitError.code}</strong>
+            <span>{submitError.message}</span>
+          </div>
+        ) : null}
+      </section>
+
+      {listLoading ? (
+        <section className="card">
+          <LoadingState label="正在读取诊断记录…" />
+        </section>
+      ) : listError ? (
+        <section className="card">
+          <ErrorState
+            title="诊断记录加载失败"
+            code={listError.code}
+            message={listError.message}
+            onRetry={reloadList}
+          />
+        </section>
+      ) : items.length === 0 ? (
+        <section className="card">
+          <EmptyState
+            title="还没有诊断记录"
+            description="在上方输入页面地址并开始诊断，完成后站点概览与历史记录会出现在这里。"
+          />
+        </section>
+      ) : (
+        <>
+          <div className="stat-row">
+            <div className="stat">
+              <span className="stat-label">诊断总数</span>
+              <strong className="stat-value">
+                {total}
+                <span className="stat-unit">次</span>
+              </strong>
+              <span className="stat-hint">最近 {items.length} 条参与统计</span>
             </div>
-          ) : null}
-          <div className="hero-actions">
-            <a className="secondary-button" href="#/batch">
-              <ListChecks className="icon" aria-hidden="true" />
-              批量诊断多个页面
-            </a>
+            <div className="stat">
+              <span className="stat-label">已完成</span>
+              <strong className="stat-value">
+                {stats.succeeded}
+                <span className="stat-unit">次</span>
+              </strong>
+              <span className="stat-hint">成功返回评分结果</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">进行中</span>
+              <strong className="stat-value">
+                {stats.active}
+                <span className="stat-unit">次</span>
+              </strong>
+              <span className="stat-hint">排队与执行中的任务</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">平均得分</span>
+              <strong className="stat-value">
+                {stats.average ?? "—"}
+                {stats.average === null ? null : <span className="stat-unit">分</span>}
+              </strong>
+              <span className="stat-hint">仅统计已完成的诊断</span>
+            </div>
           </div>
-        </section>
 
-        <section className="card" aria-label="诊断流程">
-          <header className="card-header">
-            <h2>诊断流程</h2>
-            <span className="muted small">无需配置，提交后自动执行</span>
-          </header>
-          <ol className="flow">
-            <li>
-              <strong>抓取</strong>
-              <span>遵守 robots.txt，按主机限速并自动重试</span>
-            </li>
-            <li>
-              <strong>解析</strong>
-              <span>提取标题、正文、列表、链接与结构化数据</span>
-            </li>
-            <li>
-              <strong>评分</strong>
-              <span>逐条规则计分并映射为 S 至 D 等级</span>
-            </li>
-            <li>
-              <strong>建议</strong>
-              <span>按问题优先级给出改造方向与依据</span>
-            </li>
-          </ol>
-        </section>
-      </div>
+          <div className="split">
+            <section className="card" aria-label="站点概览">
+              <header className="card-header">
+                <h2>站点概览</h2>
+                <span className="muted small">共 {sites.length} 个站点</span>
+              </header>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">站点</th>
+                      <th scope="col" className="num">
+                        诊断次数
+                      </th>
+                      <th scope="col" className="num">
+                        最新得分
+                      </th>
+                      <th scope="col" className="num">
+                        较上次
+                      </th>
+                      <th scope="col" className="num">
+                        最高得分
+                      </th>
+                      <th scope="col">最近诊断</th>
+                      <th scope="col">报告</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sites.map((site) => (
+                      <tr key={site.origin}>
+                        <td className="cell-url" title={site.origin}>
+                          {site.origin}
+                        </td>
+                        <td className="num">{site.runs}</td>
+                        <td className="num">
+                          {site.latest.score !== null ? (
+                            <span className={`score-chip ${gradeClass(site.latest.grade)}`}>
+                              {site.latest.score}
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td className="num">
+                          {site.delta === null ? (
+                            <span className="muted">—</span>
+                          ) : site.delta === 0 ? (
+                            <span className="delta-flat">持平</span>
+                          ) : (
+                            <span className={site.delta > 0 ? "delta-ok" : "delta-bad"}>
+                              {site.delta > 0 ? "↑" : "↓"}
+                              {Math.abs(site.delta)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="num">{site.best ?? "—"}</td>
+                        <td>{formatDateTime(site.latest.created_at)}</td>
+                        <td>
+                          <a className="table-link" href={reportPath(site.latest.id)}>
+                            查看
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-      <aside className="stack">
-        <section className="card" aria-label="最近诊断">
-          <header className="card-header">
-            <h2>最近诊断</h2>
-            {listLoading ? null : <span className="muted small">{items.length} 条</span>}
-          </header>
-          {listLoading ? (
-            <LoadingState label="正在读取最近诊断…" />
-          ) : listError ? (
-            <ErrorState
-              title="最近诊断加载失败"
-              code={listError.code}
-              message={listError.message}
-              onRetry={reloadList}
-            />
-          ) : items.length === 0 ? (
-            <EmptyState
-              title="还没有诊断记录"
-              description="在上方输入页面地址并开始诊断，完成后记录会出现在这里。"
-            />
-          ) : (
-            <HistoryList
-              items={items}
-              activeId={null}
-              onSelect={(id) => navigate(reportPath(id))}
-            />
-          )}
-        </section>
+            <div className="stack">
+              <section className="card" aria-label="评分口径">
+                <header className="card-header">
+                  <h2>评分口径</h2>
+                </header>
+                <p className="muted small">
+                  基准 40 分，按字数、标题、列表、首段、统计数据、引用、问答、外链逐项加分；配置 AI
+                  评分后按 40% / 60% 融合，未配置时程序化评分占 100%。
+                </p>
+                <ul className="legend legend-spaced">
+                  <li>
+                    <span className="grade-dot grade-s" /> 85 以上：S 优秀
+                  </li>
+                  <li>
+                    <span className="grade-dot grade-a" /> 70-84：A 良好
+                  </li>
+                  <li>
+                    <span className="grade-dot grade-b" /> 55-69：B 一般
+                  </li>
+                  <li>
+                    <span className="grade-dot grade-c" /> 40-54：C 较差
+                  </li>
+                  <li>
+                    <span className="grade-dot grade-d" /> 40 以下：D 不合格
+                  </li>
+                </ul>
+              </section>
 
-        <section className="card about" aria-label="评分口径">
-          <h2>评分口径</h2>
-          <p className="muted small">
-            总分以程序化规则为准：基准 40 分，按字数、标题、列表、首段、统计数据、引用、问答、外链逐项加分。
-            配置 AI 评分后按 40% / 60% 融合；未配置时程序化评分占 100%。
-          </p>
-          <ul className="legend">
-            <li>
-              <span className="grade-dot grade-s" /> 85 以上：S 优秀
-            </li>
-            <li>
-              <span className="grade-dot grade-a" /> 70-84：A 良好
-            </li>
-            <li>
-              <span className="grade-dot grade-b" /> 55-69：B 一般
-            </li>
-            <li>
-              <span className="grade-dot grade-c" /> 40-54：C 较差
-            </li>
-            <li>
-              <span className="grade-dot grade-d" /> 40 以下：D 不合格
-            </li>
-          </ul>
-        </section>
-      </aside>
+              <section className="card" aria-label="暂未接入的能力">
+                <header className="card-header">
+                  <h2>暂未接入</h2>
+                  <span className="badge badge-neutral">待接口</span>
+                </header>
+                <ul className="capability-list">
+                  <li className="capability-item">
+                    <div>
+                      <strong>AI 平台可见性</strong>
+                      <span>各生成式引擎中的推荐与引用情况</span>
+                    </div>
+                  </li>
+                  <li className="capability-item">
+                    <div>
+                      <strong>竞品对比与问题集排名</strong>
+                      <span>需要排名类的数据契约</span>
+                    </div>
+                  </li>
+                  <li className="capability-item">
+                    <div>
+                      <strong>定时监测与变化提醒</strong>
+                      <span>需要调度与通知能力</span>
+                    </div>
+                  </li>
+                </ul>
+              </section>
+            </div>
+          </div>
+
+          <section className="card" aria-label="最近诊断">
+            <header className="card-header">
+              <h2>最近诊断</h2>
+              <span className="muted small">按创建时间倒序，展示最近 {recent.length} 条</span>
+            </header>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">页面地址</th>
+                    <th scope="col">状态</th>
+                    <th scope="col" className="num">
+                      得分
+                    </th>
+                    <th scope="col">等级</th>
+                    <th scope="col">诊断时间</th>
+                    <th scope="col">报告</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.map((item) => (
+                    <tr key={item.id}>
+                      <td className="cell-url" title={item.url}>
+                        {item.url}
+                      </td>
+                      <td>
+                        <span className={`badge status-${item.status}`}>{statusLabel(item.status)}</span>
+                      </td>
+                      <td className="num">{item.score ?? "—"}</td>
+                      <td>
+                        {item.grade ? (
+                          <span className={`score-chip ${gradeClass(item.grade)}`}>{item.grade}</span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>{formatDateTime(item.created_at)}</td>
+                      <td>
+                        <a className="table-link" href={reportPath(item.id)}>
+                          查看
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

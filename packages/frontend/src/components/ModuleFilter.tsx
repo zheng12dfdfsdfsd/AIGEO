@@ -22,12 +22,12 @@ export function ModuleFilter({ value, counts, labels, onChange }: Props) {
   ];
 
   return (
-    <div className="module-filter" role="group" aria-label="按模块筛选">
+    <div className="segmented" role="group" aria-label="按模块筛选">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
-          className={`filter-chip ${value === option.value ? "filter-chip-active" : ""}`}
+          className={`segmented-item ${value === option.value ? "segmented-item-active" : ""}`}
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
         >

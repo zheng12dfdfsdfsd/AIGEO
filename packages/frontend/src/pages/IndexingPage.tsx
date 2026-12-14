@@ -1,24 +1,31 @@
 import { useState } from "react";
 import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
 
-import { fetchIndexingReport, type IndexingReport } from "../api/indexing";
+import { fetchIndexingReport, type IndexingFileKey, type IndexingReport } from "../api/indexing";
 import { ApiError, toApiError } from "../api/client";
 import { IndexingFileCard } from "../components/IndexingFileCard";
 import { IndexingSearchForm } from "../components/IndexingSearchForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { formatDateTime } from "../utils";
 
-const FILE_LABELS: Record<string, string> = {
+const FILE_LABELS: Record<IndexingFileKey, string> = {
   llms: "llms.txt",
   sitemap: "sitemap.xml",
   robots: "robots.txt",
 };
+
+const LEVEL_LABEL = {
+  pass: "通过",
+  warn: "需关注",
+  fail: "未通过",
+} as const;
 
 export function IndexingPage() {
   const [site, setSite] = useState("https://example.com");
   const [report, setReport] = useState<IndexingReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const [activeFile, setActiveFile] = useState<IndexingFileKey>("llms");
 
   async function handleCheck() {
     if (!site.trim() || loading) return;
@@ -27,6 +34,7 @@ export function IndexingPage() {
     try {
       const data = await fetchIndexingReport(site);
       setReport(data);
+      setActiveFile(data.files[0]?.key ?? "llms");
     } catch (err) {
       setError(toApiError(err, "检查收录文件失败"));
     } finally {
@@ -37,6 +45,7 @@ export function IndexingPage() {
   const passCount = report?.checks.filter((check) => check.level === "pass").length ?? 0;
   const warnCount = report?.checks.filter((check) => check.level === "warn").length ?? 0;
   const failCount = report?.checks.filter((check) => check.level === "fail").length ?? 0;
+  const currentFile = report?.files.find((file) => file.key === activeFile) ?? report?.files[0];
 
   return (
     <div className="stack">
@@ -47,10 +56,12 @@ export function IndexingPage() {
             检查 llms.txt、sitemap.xml 与 robots.txt，给出可直接复制的建议内容。
           </p>
         </div>
-        <span className="badge badge-neutral">实时检测</span>
+        <div className="page-head-actions">
+          <span className="badge badge-neutral">实时检测</span>
+        </div>
       </div>
 
-      <section className="card" aria-label="站点检查">
+      <section className="card" aria-label="检查站点">
         <header className="card-header">
           <h2>检查站点</h2>
           <span className="muted small">按站点根目录检查三类面向 AI 的收录文件</span>
@@ -96,26 +107,29 @@ export function IndexingPage() {
         </section>
       ) : (
         <>
-          <div className="trend-summary">
-            <div className="summary-item">
-              <span className="summary-label">检查站点</span>
-              <strong className="summary-value summary-value-text">{report.site}</strong>
-              <span className="summary-hint">检查于 {formatDateTime(report.checked_at)}</span>
+          <div className="stat-row">
+            <div className="stat">
+              <span className="stat-label">检查站点</span>
+              <strong className="stat-value stat-value-sm">{report.site}</strong>
+              <span className="stat-hint">检查于 {formatDateTime(report.checked_at)}</span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">通过</span>
-              <strong className="summary-value delta-ok">{passCount}</strong>
-              <span className="summary-hint">共 {report.checks.length} 项检查</span>
+            <div className="stat">
+              <span className="stat-label">通过</span>
+              <strong className="stat-value">
+                {passCount}
+                <span className="stat-unit">项</span>
+              </strong>
+              <span className="stat-hint">共 {report.checks.length} 项检查</span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">需要关注</span>
-              <strong className="summary-value delta-warn">{warnCount}</strong>
-              <span className="summary-hint">建议优化但不影响抓取</span>
+            <div className="stat">
+              <span className="stat-label">需要关注</span>
+              <strong className="stat-value">{warnCount}</strong>
+              <span className="stat-hint">建议优化，不阻断抓取</span>
             </div>
-            <div className="summary-item">
-              <span className="summary-label">未通过</span>
-              <strong className="summary-value delta-bad">{failCount}</strong>
-              <span className="summary-hint">会直接影响收录</span>
+            <div className="stat">
+              <span className="stat-label">未通过</span>
+              <strong className="stat-value">{failCount}</strong>
+              <span className="stat-hint">会直接影响收录</span>
             </div>
           </div>
 
@@ -124,33 +138,64 @@ export function IndexingPage() {
               <h2>校验结果</h2>
               <span className="muted small">逐项检查文件可访问性与关键规则</span>
             </header>
-            <ul className="check-list">
-              {report.checks.map((check) => (
-                <li key={check.id} className={`check-row check-${check.level}`}>
-                  {check.level === "pass" ? (
-                    <CircleCheck className="icon icon-ok" aria-hidden="true" />
-                  ) : check.level === "warn" ? (
-                    <TriangleAlert className="icon icon-warn" aria-hidden="true" />
-                  ) : (
-                    <CircleX className="icon icon-bad" aria-hidden="true" />
-                  )}
-                  <div className="check-body">
-                    <div className="check-head">
-                      <strong>{check.label}</strong>
-                      <span className="badge badge-neutral">{FILE_LABELS[check.file]}</span>
-                    </div>
-                    <p className="muted small">{check.message}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">结论</th>
+                    <th scope="col">检查项</th>
+                    <th scope="col">涉及文件</th>
+                    <th scope="col">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.checks.map((check) => (
+                    <tr key={check.id}>
+                      <td>
+                        <span className={`check-mark check-mark-${check.level}`} title={LEVEL_LABEL[check.level]}>
+                          {check.level === "pass" ? (
+                            <CircleCheck className="icon" aria-hidden="true" />
+                          ) : check.level === "warn" ? (
+                            <TriangleAlert className="icon" aria-hidden="true" />
+                          ) : (
+                            <CircleX className="icon" aria-hidden="true" />
+                          )}
+                        </span>
+                      </td>
+                      <td>{check.label}</td>
+                      <td className="muted">{FILE_LABELS[check.file]}</td>
+                      <td className="cell-note" title={check.message}>
+                        {check.message}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
 
-          <div className="file-grid">
-            {report.files.map((file) => (
-              <IndexingFileCard key={file.key} file={file} />
-            ))}
-          </div>
+          <section className="card" aria-label="收录文件建议">
+            <header className="card-header">
+              <h2>文件建议</h2>
+              <div className="segmented" role="tablist" aria-label="选择文件">
+                {report.files.map((file) => (
+                  <button
+                    key={file.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={currentFile?.key === file.key}
+                    className={`segmented-item ${
+                      currentFile?.key === file.key ? "segmented-item-active" : ""
+                    }`}
+                    onClick={() => setActiveFile(file.key)}
+                  >
+                    {FILE_LABELS[file.key]}
+                  </button>
+                ))}
+              </div>
+            </header>
+            {currentFile ? <IndexingFileCard file={currentFile} /> : null}
+          </section>
 
           <p className="muted small">
             校验结果来自站点实时抓取；文件内容为后端按 README 收录规范生成的建议版本。

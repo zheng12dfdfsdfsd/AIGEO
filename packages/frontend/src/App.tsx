@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getCapabilities } from "./api/audits";
-import { AppHeader } from "./components/AppHeader";
+import { AppSidebar } from "./components/AppSidebar";
 import { BatchPage } from "./pages/BatchPage";
 import { ConsolePage } from "./pages/ConsolePage";
 import { IndexingPage } from "./pages/IndexingPage";
@@ -36,8 +36,8 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app">
-      <AppHeader
+    <div className="app-shell">
+      <AppSidebar
         current={route.page}
         capabilities={capabilities}
         capabilitiesError={capabilitiesError}
@@ -45,17 +45,19 @@ export default function App() {
         onToggleTheme={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
       />
 
-      <main className="page">
-        {route.page === "console" ? <ConsolePage /> : null}
-        {route.page === "report" ? <ReportPage auditId={route.auditId} /> : null}
-        {route.page === "trend" ? <TrendPage /> : null}
-        {route.page === "indexing" ? <IndexingPage /> : null}
-        {route.page === "batch" ? <BatchPage /> : null}
-      </main>
+      <div className="app-main">
+        <main className="page">
+          {route.page === "console" ? <ConsolePage /> : null}
+          {route.page === "report" ? <ReportPage auditId={route.auditId} /> : null}
+          {route.page === "trend" ? <TrendPage /> : null}
+          {route.page === "indexing" ? <IndexingPage /> : null}
+          {route.page === "batch" ? <BatchPage /> : null}
+        </main>
 
-      <footer className="footer">
-        <span>评分口径来自《GEO 生成式引擎优化：从论文到工程的完整算法体系》</span>
-      </footer>
+        <footer className="footer">
+          评分口径来自《GEO 生成式引擎优化：从论文到工程的完整算法体系》
+        </footer>
+      </div>
     </div>
   );
 }

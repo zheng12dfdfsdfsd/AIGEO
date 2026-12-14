@@ -87,16 +87,29 @@ export function FeatureGrid({ page }: Props) {
     <section className="card" aria-label="内容特征">
       <header className="card-header">
         <h2>内容特征</h2>
-        <span className="muted">解析层提取的 15+ 维度信号</span>
+        <span className="muted small">解析层提取的内容信号</span>
       </header>
-      <div className="feature-grid">
-        {metrics.map((metric) => (
-          <div key={metric.label} className={`feature ${metric.ok ? "feature-ok" : "feature-warn"}`}>
-            <span className="feature-label">{metric.label}</span>
-            <strong className="feature-value">{metric.value}</strong>
-            <span className="feature-hint">{metric.hint}</span>
-          </div>
-        ))}
+      <div className="table-wrap">
+        <table className="data-table feature-table">
+          <thead>
+            <tr>
+              <th scope="col">指标</th>
+              <th scope="col">数值</th>
+              <th scope="col">说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.map((metric) => (
+              <tr key={metric.label}>
+                <td className="feature-label">{metric.label}</td>
+                <td className={`feature-value ${metric.ok ? "feature-value-ok" : "feature-value-warn"}`}>
+                  {metric.value}
+                </td>
+                <td className="feature-hint">{metric.hint}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
       <div className="feature-extra">
         <div>
@@ -109,7 +122,7 @@ export function FeatureGrid({ page }: Props) {
                 </span>
               ))
             ) : (
-              <span className="muted">未命中“定义 / 原因 / 方法 / 案例 / 趋势”信号</span>
+              <span className="muted small">未命中“定义 / 原因 / 方法 / 案例 / 趋势”信号</span>
             )}
           </div>
         </div>
@@ -123,7 +136,7 @@ export function FeatureGrid({ page }: Props) {
                 </span>
               ))
             ) : (
-              <span className="muted">样本不足，未提取到高频词</span>
+              <span className="muted small">样本不足，未提取到高频词</span>
             )}
           </div>
         </div>

@@ -1,0 +1,114 @@
+import {
+  FileSearch,
+  LayoutDashboard,
+  ListChecks,
+  Search,
+  TrendingUp,
+  type LucideIcon,
+} from "lucide-react";
+
+import type { PageKey } from "../router";
+import type { Theme } from "../theme";
+import type { CapabilitiesResponse } from "../types";
+import { ThemeToggle } from "./ThemeToggle";
+
+interface Props {
+  current: PageKey;
+  capabilities: CapabilitiesResponse | null;
+  capabilitiesError: boolean;
+  theme: Theme;
+  onToggleTheme: () => void;
+}
+
+interface NavItem {
+  page: PageKey;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: "概览",
+    items: [{ page: "console", href: "#/console", label: "控制台", icon: LayoutDashboard }],
+  },
+  {
+    title: "诊断",
+    items: [
+      { page: "report", href: "#/report", label: "诊断报告", icon: FileSearch },
+      { page: "trend", href: "#/trend", label: "趋势分析", icon: TrendingUp },
+      { page: "batch", href: "#/batch", label: "批量诊断", icon: ListChecks },
+    ],
+  },
+  {
+    title: "收录",
+    items: [{ page: "indexing", href: "#/indexing", label: "收录管理", icon: Search }],
+  },
+];
+
+export function AppSidebar({
+  current,
+  capabilities,
+  capabilitiesError,
+  theme,
+  onToggleTheme,
+}: Props) {
+  return (
+    <aside className="sidebar">
+      <a className="brand" href="#/console" aria-label="返回控制台">
+        <span className="brand-mark" aria-hidden="true">
+          G
+        </span>
+        <span className="brand-text">
+          <strong>AIGEO 优化平台</strong>
+          <span>生成式引擎优化</span>
+        </span>
+      </a>
+
+      <nav className="nav" aria-label="主导航">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title} className="nav-group">
+            <span className="nav-group-title">{group.title}</span>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = current === item.page;
+              return (
+                <a
+                  key={item.page}
+                  href={item.href}
+                  className={`nav-item ${active ? "nav-item-active" : ""}`}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <Icon className="icon" aria-hidden="true" />
+                  {item.label}
+                </a>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      <div className="sidebar-foot">
+        <div className="side-meta">
+          <div className="side-meta-row">
+            <span>规则版本</span>
+            <strong>{capabilities ? capabilities.rules_version : capabilitiesError ? "未知" : "读取中"}</strong>
+          </div>
+          <div className="side-meta-row">
+            <span>评分模式</span>
+            <strong>
+              {capabilities
+                ? capabilities.ai.configured
+                  ? "AI 融合"
+                  : "本地规则"
+                : capabilitiesError
+                  ? "服务未连接"
+                  : "读取中"}
+            </strong>
+          </div>
+        </div>
+        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+      </div>
+    </aside>
+  );
+}

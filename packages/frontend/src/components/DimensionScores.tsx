@@ -22,12 +22,12 @@ export function DimensionScores({ items }: Props) {
   }
 
   return (
-    <section className="card" aria-label="分项得分">
+    <section className="card" aria-label="分值构成">
       <header className="card-header">
-        <h2>分项得分</h2>
+        <h2>分值构成</h2>
         <span className="muted small">按五个内容维度汇总规则得分</span>
       </header>
-      <div className="dimension-grid">
+      <div className="dimension-bars">
         {rows.map((row) => {
           const ratio = row.max > 0 ? row.earned / row.max : 0;
           return (
