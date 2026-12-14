@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Play, RefreshCw } from "lucide-react";
 
-import { getMeasurementReport } from "../../api/measurement";
+import { getMeasurementReport, listMeasurementAnswers } from "../../api/measurement";
 import { ApiError, toApiError } from "../../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../../components/StateViews";
 import { questionSetViewPath } from "../../router";
@@ -30,16 +30,29 @@ export function ReportMatrixView({ questionSet }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [truncatedCount, setTruncatedCount] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setTruncatedCount(null);
     getMeasurementReport(questionSet.id)
       .then((data) => {
         if (cancelled) return;
         setReport(data);
         setLoading(false);
+        listMeasurementAnswers({ questionSetId: questionSet.id, snapshotId: data.current.id })
+          .then((answers) => {
+            if (cancelled) return;
+            setTruncatedCount(
+              answers.items.filter((item) => item.request?.truncated === true).length,
+            );
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setTruncatedCount(null);
+          });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -116,6 +129,9 @@ export function ReportMatrixView({ questionSet }: Props) {
             <span className={`badge status-${report.current.status}`}>
               {MEASUREMENT_STATUS_LABELS[report.current.status]}
             </span>
+            {truncatedCount ? (
+              <span className="badge status-partial">含中断回答 {truncatedCount} 条</span>
+            ) : null}
             <button type="button" className="ghost-button" onClick={reload}>
               <RefreshCw className="icon" aria-hidden="true" />
               刷新
@@ -140,6 +156,18 @@ export function ReportMatrixView({ questionSet }: Props) {
             ))}
           </span>
         </div>
+        {report.current.status === "partial" || truncatedCount ? (
+          <div className="alert alert-warn" role="status">
+            <span>
+              {report.current.status === "partial"
+                ? "该快照部分成功：部分问题调用失败，矩阵只统计已成功回答；失败原因见各平台单元格。"
+                : "该快照包含流式中断的回答，已保存内容不完整，相关指标按已收到内容计算。"}
+              {report.current.status === "partial" && truncatedCount
+                ? `其中 ${truncatedCount} 条回答因流式中断而不完整。`
+                : ""}
+            </span>
+          </div>
+        ) : null}
         <p className="field-hint">
           矩阵直接读取已入库的分析结果，不会重新调用平台；失败的回答以错误码标出。
         </p>

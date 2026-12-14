@@ -52,12 +52,14 @@ export function CompareSnapshotsView({ questionSet }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [truncatedSnapshots, setTruncatedSnapshots] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setCompareError(null);
+    setTruncatedSnapshots(new Set());
 
     Promise.all([
       getMeasurementReport(questionSet.id),
@@ -78,6 +80,15 @@ export function CompareSnapshotsView({ questionSet }: Props) {
           for (const detail of details) mergeSnapshot(map, detail);
         }
         if (cancelled) return;
+        if (answersData) {
+          setTruncatedSnapshots(
+            new Set(
+              answersData.items
+                .filter((item) => item.request?.truncated === true)
+                .map((item) => item.snapshot_id),
+            ),
+          );
+        }
         const list = [...map.values()].sort(
           (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
         );
@@ -103,6 +114,13 @@ export function CompareSnapshotsView({ questionSet }: Props) {
   const reload = useCallback(() => setReloadKey((value) => value + 1), []);
 
   const comparison = report?.comparison ?? null;
+  const baselineOption = options.find((item) => item.id === baselineId) ?? null;
+  const currentOption = options.find((item) => item.id === currentId) ?? null;
+  const hasPartialSnapshot =
+    baselineOption?.status === "partial" || currentOption?.status === "partial";
+  const hasInterruptedSnapshot =
+    (baselineOption ? truncatedSnapshots.has(baselineOption.id) : false) ||
+    (currentOption ? truncatedSnapshots.has(currentOption.id) : false);
   const platformDeltas = useMemo(
     () => Object.entries(comparison?.platforms ?? {}),
     [comparison],
@@ -246,6 +264,37 @@ export function CompareSnapshotsView({ questionSet }: Props) {
             {comparing ? "对比中…" : "开始对比"}
           </button>
         </div>
+        <div className="snapshot-status-row">
+          {baselineOption ? (
+            <span>
+              基线状态{" "}
+              <span className={`badge status-${baselineOption.status}`}>
+                {MEASUREMENT_STATUS_LABELS[baselineOption.status]}
+              </span>
+              {truncatedSnapshots.has(baselineOption.id) ? (
+                <span className="badge status-partial snapshot-interrupt-badge">含中断回答</span>
+              ) : null}
+            </span>
+          ) : null}
+          {currentOption ? (
+            <span>
+              当前状态{" "}
+              <span className={`badge status-${currentOption.status}`}>
+                {MEASUREMENT_STATUS_LABELS[currentOption.status]}
+              </span>
+              {truncatedSnapshots.has(currentOption.id) ? (
+                <span className="badge status-partial snapshot-interrupt-badge">含中断回答</span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+        {hasPartialSnapshot || hasInterruptedSnapshot ? (
+          <div className="alert alert-warn" role="status">
+            <span>
+              所选快照存在调用失败或流式中断的回答，对比只基于已保存内容，请结合回答详情查看。
+            </span>
+          </div>
+        ) : null}
         {compareError ? (
           <div className="alert alert-error" role="alert">
             <span>{compareError}</span>
@@ -318,7 +367,7 @@ export function CompareSnapshotsView({ questionSet }: Props) {
               <p className="inline-empty">两次快照没有可对比的问题记录。</p>
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <table className="data-table compare-questions-table">
                   <thead>
                     <tr>
                       <th scope="col">问题</th>

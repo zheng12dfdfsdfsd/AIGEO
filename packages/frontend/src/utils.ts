@@ -3,6 +3,7 @@ import type {
   AuditStage,
   Dimension,
   Grade,
+  MeasurementAnswerItem,
   MeasurementSource,
   MeasurementStatus,
   Severity,
@@ -173,7 +174,9 @@ const PLATFORM_LABELS: Record<string, string> = {
   perplexity: "Perplexity",
   kimi: "Kimi",
   doubao: "豆包",
-  openai_compatible: "OpenAI 兼容接口",
+  doubao_web: "豆包网页版",
+  qwen_web: "千问网页版",
+  openai_compatible: "OpenAI 兼容",
   local: "本地规则",
   manual: "人工粘贴",
 };
@@ -203,6 +206,16 @@ const MEASUREMENT_ERROR_LABELS: Record<string, string> = {
 
 export function platformLabel(platform: string): string {
   return PLATFORM_LABELS[platform] ?? platform;
+}
+
+/** 流式调用中断：回答被截断，内容不完整。 */
+export function isTruncatedAnswer(answer: MeasurementAnswerItem): boolean {
+  return answer.request?.truncated === true;
+}
+
+/** 中断回答已收到的字数，优先使用后端统计口径。 */
+export function receivedWordCount(answer: MeasurementAnswerItem): number {
+  return answer.analysis?.answer_word_count ?? answer.answer.length;
 }
 
 export function measurementErrorLabel(code: string): string {

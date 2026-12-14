@@ -325,7 +325,7 @@ export function RunMeasurementView({ questionSet }: Props) {
               <p className="inline-empty">该快照没有运行记录。</p>
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <table className="data-table run-table">
                   <thead>
                     <tr>
                       <th scope="col">平台</th>
