@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.alerts.policy import AlertThresholds
 from app.alerts.rules import evaluate_indexing_change
 from app.config import Settings
+from app.core.redaction import redact_url
 from app.crawler.errors import CrawlError
 from app.crawler.fetcher import PageFetcher
 from app.indexing.models import IndexingCheck
@@ -116,20 +117,28 @@ def store_check(
     schedule_id: str | None,
     thresholds: AlertThresholds,
 ) -> IndexingCheck:
+    # 抓取可以用带凭据的原始 URL（仅在调用栈内存中），落库前统一剔除敏感查询参数。
+    stored_site_url = redact_url(site_url)
     record = IndexingCheck(
         id=str(uuid.uuid4()),
-        site_url=site_url,
+        site_url=stored_site_url,
         status=outcome.status,
         source=source,
         schedule_id=schedule_id,
-        files=[item.model_dump(mode="json") for item in outcome.files],
-        pages=[item.model_dump(mode="json") for item in outcome.pages],
+        files=[
+            {**item.model_dump(mode="json"), "url": redact_url(item.url)}
+            for item in outcome.files
+        ],
+        pages=[
+            {**item.model_dump(mode="json"), "url": redact_url(item.url)}
+            for item in outcome.pages
+        ],
     )
     session.add(record)
     session.flush()
     evaluate_indexing_change(
         session,
-        previous=previous_check(session, site_url, record.id),
+        previous=previous_check(session, stored_site_url, record.id),
         current=record,
         thresholds=thresholds,
     )

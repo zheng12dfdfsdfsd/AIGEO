@@ -30,6 +30,7 @@ from app.measurement.constants import (
 from app.measurement.settings import MeasurementSettings
 from app.platforms.base import (
     CODE_NOT_CONFIGURED,
+    CODE_TIMEOUT,
     ChatPlatform,
     PlatformError,
 )
@@ -218,6 +219,41 @@ class PlatformCaller:
             state.failures = 0
 
     # ------------------------------------------------------------------
+    # 总时限
+    # ------------------------------------------------------------------
+    def _remaining(self, deadline: float) -> float:
+        return deadline - self._clock()
+
+    def _deadline_call(
+        self,
+        platform_name: str,
+        question: str,
+        platform: ChatPlatform,
+        *,
+        attempts: int,
+        started_at: float,
+        request: dict[str, Any] | None,
+    ) -> PlatformCall:
+        return PlatformCall(
+            platform=platform_name,
+            question=question,
+            ok=False,
+            model=platform.model,
+            latency_ms=int((time.monotonic() - started_at) * 1000),
+            attempts=attempts,
+            request=request,
+            error={
+                "code": CODE_TIMEOUT,
+                "message": (
+                    f"{platform_name} 超过单次调用总时限 "
+                    f"{self._settings.call_deadline_seconds:.0f}s（含重试与退避）"
+                ),
+                "retryable": False,
+                "http_status": None,
+            },
+        )
+
+    # ------------------------------------------------------------------
     # 调用
     # ------------------------------------------------------------------
     async def ask(self, platform_name: str, question: str) -> PlatformCall:
@@ -238,11 +274,17 @@ class PlatformCaller:
                 },
             )
 
+        started_at = time.monotonic()
+        deadline = self._clock() + self._settings.call_deadline_seconds
         payload = platform.build_ask_payload(question, system_prompt=MEASUREMENT_SYSTEM_PROMPT)
         request = self._request_record(platform, payload)
         if self._is_web(platform):
-            return await self._ask_web(platform_name, platform, question, request)
-        return await self._ask_api(platform_name, platform, question, payload, request)
+            return await self._ask_web(
+                platform_name, platform, question, request, deadline, started_at
+            )
+        return await self._ask_api(
+            platform_name, platform, question, payload, request, deadline, started_at
+        )
 
     async def _ask_api(
         self,
@@ -251,18 +293,73 @@ class PlatformCaller:
         question: str,
         payload: dict[str, Any],
         request: dict[str, Any],
+        deadline: float,
+        started_at: float,
     ) -> PlatformCall:
         async with self._semaphore:
             for attempt in range(1, self._settings.max_attempts + 1):
-                await self._wait_for_slot(platform_name)
-                started = time.monotonic()
+                remaining = self._remaining(deadline)
+                if remaining <= 0:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
                 try:
-                    result = await platform.post_chat(payload)
+                    await asyncio.wait_for(
+                        self._wait_for_slot(platform_name), timeout=remaining
+                    )
+                except TimeoutError:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
+                remaining = self._remaining(deadline)
+                if remaining <= 0:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
+                attempt_started = time.monotonic()
+                try:
+                    result = await asyncio.wait_for(
+                        platform.post_chat(payload), timeout=remaining
+                    )
                     answer, citations, model_version = platform.extract_answer(result.data)
+                except TimeoutError:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt,
+                        started_at=started_at,
+                        request=request,
+                    )
                 except PlatformError as exc:
-                    latency_ms = int((time.monotonic() - started) * 1000)
+                    latency_ms = int((time.monotonic() - attempt_started) * 1000)
                     if exc.retryable and attempt < self._settings.max_attempts:
-                        await self._sleep(self._backoff(attempt, exc))
+                        delay = self._backoff(attempt, exc)
+                        if delay >= self._remaining(deadline):
+                            return self._deadline_call(
+                                platform_name,
+                                question,
+                                platform,
+                                attempts=attempt,
+                                started_at=started_at,
+                                request=request,
+                            )
+                        await self._sleep(delay)
                         continue
                     return self._failed_call(
                         platform_name, question, platform, exc, attempt, latency_ms, request
@@ -275,7 +372,7 @@ class PlatformCaller:
                     citations=citations,
                     model=platform.model,
                     model_version=model_version or platform.model,
-                    latency_ms=int((time.monotonic() - started) * 1000),
+                    latency_ms=int((time.monotonic() - attempt_started) * 1000),
                     http_status=result.status_code,
                     attempts=attempt,
                     request=request,
@@ -289,10 +386,34 @@ class PlatformCaller:
         platform: ChatPlatform,
         question: str,
         request: dict[str, Any],
+        deadline: float,
+        started_at: float,
     ) -> PlatformCall:
         key = self._circuit_key(platform_name, platform)
         lock = self._web_locks.setdefault(platform_name, asyncio.Lock())
-        async with lock:  # 单账号串行（文档 §5.2）
+        # 单账号串行（文档 §5.2）；排队等待也计入总时限，慢站点不会长期占住 Worker。
+        remaining = self._remaining(deadline)
+        if remaining <= 0:
+            return self._deadline_call(
+                platform_name,
+                question,
+                platform,
+                attempts=0,
+                started_at=started_at,
+                request=request,
+            )
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=remaining)
+        except TimeoutError:
+            return self._deadline_call(
+                platform_name,
+                question,
+                platform,
+                attempts=0,
+                started_at=started_at,
+                request=request,
+            )
+        try:
             if self._circuit_open(key):
                 remaining = int(_CIRCUITS[key].opened_until - self._clock())
                 return PlatformCall(
@@ -309,16 +430,70 @@ class PlatformCaller:
                     },
                 )
             for attempt in range(1, self._settings.max_attempts + 1):
-                await self._wait_for_slot(platform_name)
-                started = time.monotonic()
+                remaining = self._remaining(deadline)
+                if remaining <= 0:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
                 try:
-                    result = await platform.ask_stream(
-                        question, system_prompt=MEASUREMENT_SYSTEM_PROMPT
+                    await asyncio.wait_for(
+                        self._wait_for_slot(platform_name), timeout=remaining
+                    )
+                except TimeoutError:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
+                remaining = self._remaining(deadline)
+                if remaining <= 0:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt - 1,
+                        started_at=started_at,
+                        request=request,
+                    )
+                attempt_started = time.monotonic()
+                try:
+                    result = await asyncio.wait_for(
+                        platform.ask_stream(
+                            question, system_prompt=MEASUREMENT_SYSTEM_PROMPT
+                        ),
+                        timeout=remaining,
+                    )
+                except TimeoutError:
+                    return self._deadline_call(
+                        platform_name,
+                        question,
+                        platform,
+                        attempts=attempt,
+                        started_at=started_at,
+                        request=request,
                     )
                 except PlatformError as exc:
-                    latency_ms = int((time.monotonic() - started) * 1000)
+                    latency_ms = int((time.monotonic() - attempt_started) * 1000)
                     if exc.retryable and attempt < self._settings.max_attempts:
-                        await self._sleep(self._backoff(attempt, exc))
+                        delay = self._backoff(attempt, exc)
+                        if delay >= self._remaining(deadline):
+                            return self._deadline_call(
+                                platform_name,
+                                question,
+                                platform,
+                                attempts=attempt,
+                                started_at=started_at,
+                                request=request,
+                            )
+                        await self._sleep(delay)
                         continue
                     if exc.code not in (CODE_NOT_CONFIGURED, CODE_WEB_SIGNATURE_MISSING):
                         self._record_failure(key)
@@ -333,7 +508,7 @@ class PlatformCaller:
                         question=question,
                         ok=False,
                         model=platform.model,
-                        latency_ms=int((time.monotonic() - started) * 1000),
+                        latency_ms=int((time.monotonic() - attempt_started) * 1000),
                         attempts=attempt,
                         request=request,
                         error={
@@ -358,7 +533,7 @@ class PlatformCaller:
                     citations=result.citations,
                     model=platform.model,
                     model_version=result.model_version or platform.model,
-                    latency_ms=int((time.monotonic() - started) * 1000),
+                    latency_ms=int((time.monotonic() - attempt_started) * 1000),
                     http_status=result.http_status,
                     attempts=attempt,
                     request=request,
@@ -367,6 +542,8 @@ class PlatformCaller:
                     citation_source=result.citation_source,
                     truncated=result.truncated,
                 )
+        finally:
+            lock.release()
         raise AssertionError("unreachable")
 
     def _failed_call(

@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.alerts.models import Alert
+from app.core.redaction import redact_text, redact_value
 
 
 def new_id() -> str:
@@ -28,15 +29,20 @@ def create_alert(
     data: dict[str, Any] | None = None,
     created_at: datetime | None = None,
 ) -> Alert:
+    """写入告警。
+
+    告警会被持久化并展示给用户，因此标题/正文/实体 ID/结构化数据统一脱敏，
+    避免把带 token、sig 等查询参数的 URL 原样写进库或接口响应。
+    """
     alert = Alert(
         id=new_id(),
         kind=kind,
         severity=severity,
-        title=title,
-        message=message,
+        title=redact_text(title),
+        message=redact_text(message),
         entity_type=entity_type,
-        entity_id=entity_id,
-        data=data or {},
+        entity_id=redact_text(entity_id),
+        data=redact_value(data or {}),
         created_at=created_at or datetime.now(UTC),
     )
     session.add(alert)

@@ -8,6 +8,7 @@ from app.alerts.policy import thresholds_from_settings
 from app.api.errors import ApiError
 from app.config import get_settings
 from app.core.audit_service import as_utc
+from app.core.redaction import redact_url
 from app.core.urls import normalize_url
 from app.crawler.errors import CrawlError, InvalidUrlError
 from app.crawler.fetcher import PageFetcher
@@ -45,14 +46,25 @@ router = APIRouter(prefix="/indexing", tags=["indexing"])
 
 
 def _check_item(record) -> IndexingCheck:
+    # 兼容历史数据：序列化出口再脱敏一次，保证接口响应不出现原始凭据。
     return IndexingCheck(
         id=record.id,
-        site_url=record.site_url,
+        site_url=redact_url(record.site_url),
         status=record.status,
         source=record.source,
         schedule_id=record.schedule_id,
-        files=[IndexingFileCheck.model_validate(item) for item in record.files or []],
-        pages=[IndexingPageCheck.model_validate(item) for item in record.pages or []],
+        files=[
+            IndexingFileCheck.model_validate(
+                {**item, "url": redact_url(item.get("url"))}
+            )
+            for item in record.files or []
+        ],
+        pages=[
+            IndexingPageCheck.model_validate(
+                {**item, "url": redact_url(item.get("url"))}
+            )
+            for item in record.pages or []
+        ],
         created_at=as_utc(record.created_at),
     )
 
@@ -200,7 +212,7 @@ def list_checks(
 ) -> IndexingCheckListResponse:
     if site_url:
         try:
-            site_url = normalize_url(site_url).url
+            site_url = redact_url(normalize_url(site_url).url)
         except InvalidUrlError as exc:
             raise ApiError(422, exc.code, exc.message) from exc
     with session_scope() as session:

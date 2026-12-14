@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -20,8 +21,8 @@ from app.measurement import service, store
 from app.measurement.client import PlatformCaller
 from app.measurement.inputs import normalize_domain
 from app.measurement.runner import MeasurementRunner
-from app.measurement.settings import MeasurementSettings
-from app.platforms.base import StreamAnswer
+from app.measurement.settings import MeasurementSettings, measurement_settings_from_env
+from app.platforms.base import CODE_TIMEOUT, ChatPlatform, PlatformError, StreamAnswer
 from app.platforms.prompts import ASK_PROMPT_VERSION
 from app.platforms.registry import PlatformConfig, build_platform
 from app.platforms.web_session import WebSessionPlatform
@@ -246,6 +247,88 @@ async def test_caller_reports_timeout(mock_ai) -> None:
     assert call.error["code"] == "PLATFORM_TIMEOUT"
     assert call.error["retryable"] is True
     assert call.latency_ms >= 200
+
+
+class _FakeClock:
+    """可注入的单调时钟，验证总时限把重试与退避一起计算。"""
+
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+
+class _SlowRetryPlatform(ChatPlatform):
+    name = "slow"
+
+    def __init__(self, clock: _FakeClock, cost: float) -> None:
+        super().__init__(api_key="k", model="m", base_url="https://slow.example/v1")
+        self._clock = clock
+        self._cost = cost
+        self.calls = 0
+
+    async def post_chat(self, payload: dict) -> object:  # type: ignore[override]
+        self.calls += 1
+        self._clock.value += self._cost
+        raise PlatformError("上游超时", code=CODE_TIMEOUT, retryable=True)
+
+
+async def test_caller_enforces_total_deadline_across_retries() -> None:
+    clock = _FakeClock()
+    platform = _SlowRetryPlatform(clock, cost=40.0)
+
+    async def fake_sleep(seconds: float) -> None:
+        clock.value += seconds
+
+    settings = _settings(
+        max_attempts=5,
+        retry_base_seconds=10.0,
+        retry_max_seconds=10.0,
+        call_deadline_seconds=100.0,
+    )
+    caller = PlatformCaller(
+        {"slow": platform}, settings, sleep=fake_sleep, clock=clock
+    )
+    call = await caller.ask("slow", "慢站点")
+
+    assert call.ok is False
+    assert call.error["code"] == CODE_TIMEOUT
+    assert call.error["retryable"] is False
+    assert "总时限" in call.error["message"]
+    # 第 1 次 40s + 退避 10s + 第 2 次 40s 后只剩 10s，不足下一次退避，立即失败。
+    assert call.attempts == 2
+    assert platform.calls == 2
+    assert clock.value <= 100.0
+
+
+async def test_caller_cancels_hanging_attempt_at_total_deadline() -> None:
+    class _HangingPlatform(ChatPlatform):
+        name = "hanging"
+
+        def __init__(self) -> None:
+            super().__init__(api_key="k", model="m", base_url="https://hang.example/v1")
+
+        async def post_chat(self, payload: dict) -> object:  # type: ignore[override]
+            await asyncio.sleep(5)
+            raise AssertionError("不应在总时限内返回")
+
+    settings = _settings(max_attempts=3, call_deadline_seconds=0.2)
+    caller = PlatformCaller({"hanging": _HangingPlatform()}, settings)
+    call = await caller.ask("hanging", "挂起站点")
+
+    assert call.ok is False
+    assert call.error["code"] == CODE_TIMEOUT
+    assert call.error["retryable"] is False
+    assert "总时限" in call.error["message"]
+    assert call.attempts == 1
+
+
+def test_call_deadline_can_be_configured_from_env() -> None:
+    settings = measurement_settings_from_env(
+        {"GEO_MEASUREMENT_CALL_DEADLINE_SECONDS": "42"}
+    )
+    assert settings.call_deadline_seconds == 42.0
 
 
 async def test_caller_reports_invalid_json_without_retry(mock_ai) -> None:

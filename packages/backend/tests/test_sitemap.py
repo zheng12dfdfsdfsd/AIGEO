@@ -25,6 +25,17 @@ PAGES = {
     "/b": "<html><head><title>B</title></head><body><main>b</main></body></html>",
     "/manual": "<html><head><title>手工</title></head><body><main>manual</main></body></html>",
     "/private": "<html><head><title>Private</title></head><body><main>private</main></body></html>",
+    "/nav-only": """<html><head><title>导航站</title></head><body>
+    <main><p>正文没有任何链接。</p></main>
+    <nav><a href="/nav-a">A</a></nav>
+    <footer><a href="/nav-b">B</a><a href="https://other.example/y">外部</a></footer>
+    <aside><a href="/nav-c">C</a><a href="/private">P</a></aside>
+    </body></html>""",
+    "/nav-a": """<html><head><title>Nav A</title></head><body><main>a</main>
+    <nav><a href="/nav-deep">Deep</a></nav></body></html>""",
+    "/nav-b": "<html><head><title>Nav B</title></head><body><main>b</main></body></html>",
+    "/nav-c": "<html><head><title>Nav C</title></head><body><main>c</main></body></html>",
+    "/nav-deep": "<html><head><title>Nav Deep</title></head><body><main>deep</main></body></html>",
 }
 
 
@@ -90,6 +101,25 @@ async def test_crawl_depth_robots_and_same_origin(crawl_site: str) -> None:
     skipped = {item["url"]: item["reason"] for item in result.skipped}
     assert "ROBOTS_DISALLOWED" in skipped[f"{crawl_site}/private"]
     assert "UNSUPPORTED_CONTENT_TYPE" in skipped[f"{crawl_site}/pdf"]
+    assert validate_sitemap_xml(result.artifact["content"]) == []
+
+
+async def test_crawl_discovers_links_in_nav_footer_and_aside(crawl_site: str) -> None:
+    """纯导航结构的站点（正文无链接）也要发现导航/页脚/侧栏同源链接。"""
+    result = await SitemapCrawler(_settings()).crawl(
+        f"{crawl_site}/nav-only", max_depth=1, max_urls=10
+    )
+    assert set(result.urls) == {
+        f"{crawl_site}/nav-only",
+        f"{crawl_site}/nav-a",
+        f"{crawl_site}/nav-b",
+        f"{crawl_site}/nav-c",
+    }
+    # 深度限制仍然生效：nav-a 里的 /nav-deep 属于第 2 层，不纳入本次结果。
+    assert f"{crawl_site}/nav-deep" not in result.urls
+    assert all("other.example" not in url for url in result.urls)
+    skipped = {item["url"]: item["reason"] for item in result.skipped}
+    assert "ROBOTS_DISALLOWED" in skipped[f"{crawl_site}/private"]
     assert validate_sitemap_xml(result.artifact["content"]) == []
 
 

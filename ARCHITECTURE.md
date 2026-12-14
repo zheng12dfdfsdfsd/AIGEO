@@ -258,7 +258,7 @@ AIGEO/
 | POST | `/api/v1/indexing/validate` | 校验站点收录文件可访问性与格式 | 200 |
 | POST | `/api/v1/indexing/json-ld` | 抓取页面生成 JSON-LD 片段 | 200 |
 | POST | `/api/v1/indexing/sitemap` | 同源抓取生成 sitemap.xml | 200 |
-| POST | `/api/v1/indexing/recheck` | 立即复检并落一条历史 | 201 |
+| POST | `/api/v1/indexing/recheck` | 立即复检并落一条历史 | 200 |
 | GET | `/api/v1/indexing/checks` | 收录复检历史（按站点过滤） | 200 |
 | GET | `/api/v1/indexing/checks/{checkId}` | 复检详情 | 200 / 404 |
 | POST | `/api/v1/schedules` | 创建定时任务（收录复检 / 问题集监测） | 201 |

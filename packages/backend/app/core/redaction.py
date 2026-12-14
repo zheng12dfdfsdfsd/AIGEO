@@ -44,6 +44,7 @@ _EXACT_KEYS = frozenset(
         "clientsecret",
         "signature",
         "sign",
+        "sig",
         "nonce",
         "timestamp",
         "abogus",
@@ -60,7 +61,7 @@ _EXACT_KEYS = frozenset(
     }
 )
 
-# 以这些词结尾的键一律视为敏感（覆盖 x-tt-passport-csrf-token 等变体）。
+# 以这些词结尾的键一律视为敏感（覆盖 x-tt-passport-csrf-token、api_sig 等变体）。
 _SENSITIVE_SUFFIXES = (
     "token",
     "secret",
@@ -69,6 +70,30 @@ _SENSITIVE_SUFFIXES = (
     "apikey",
     "cookie",
     "signature",
+    "sign",
+    "sig",
+)
+
+# 以这些词开头的键也视为敏感（覆盖 sig_v1 / signatureV2 等版本化变体）；
+# 用「后接分隔符、数字或结尾」限定，避免把 signal / sigma 误判为签名。
+_SENSITIVE_PREFIX_RE = re.compile(r"^(?:sig|signature)(?:v\d+)?(?:[._-]|\d|$)")
+
+# 按分隔符切分后的敏感片段（覆盖 x-signature、api_sig 等多段式键名）。
+_SENSITIVE_SEGMENTS = frozenset({"sig", "sign", "signature", "sigs"})
+
+# 这些常见英文词以 sign/sig 结尾但语义无关，避免误伤 design / assign 等参数。
+_BENIGN_SIGN_WORDS = frozenset(
+    {
+        "design",
+        "designs",
+        "redesign",
+        "assign",
+        "assigns",
+        "reassign",
+        "resign",
+        "cosign",
+        "consign",
+    }
 )
 
 _KEY_VALUE_SEPARATOR = r"\s*[:=]\s*"
@@ -80,12 +105,20 @@ def _normalize_key(key: str) -> str:
 
 def is_sensitive_key(key: str) -> bool:
     """键名是否包含凭据或签名信息（大小写、下划线、连字符均归一）。"""
-    normalized = _normalize_key(unquote(key or ""))
+    raw = unquote(key or "").lower()
+    normalized = _normalize_key(raw)
     if not normalized:
         return False
     if normalized in _EXACT_KEYS:
         return True
-    return normalized.endswith(_SENSITIVE_SUFFIXES)
+    if normalized in _BENIGN_SIGN_WORDS:
+        return False
+    if normalized.endswith(_SENSITIVE_SUFFIXES):
+        return True
+    if _SENSITIVE_PREFIX_RE.match(raw):
+        return True
+    segments = [item for item in re.split(r"[^a-z0-9]+", raw) if item]
+    return any(item in _SENSITIVE_SEGMENTS for item in segments)
 
 
 _JSON_PAIR_RE = re.compile(

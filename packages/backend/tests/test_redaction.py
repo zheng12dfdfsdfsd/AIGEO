@@ -9,16 +9,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from app.alerts.models import Alert
+from app.alerts.service import create_alert
 from app.core.redaction import (
     REDACTED,
     RedactionFilter,
     install_redaction_filter,
+    is_sensitive_key,
     redact_text,
     redact_url,
     redact_value,
 )
 from app.db.session import session_scope
+from app.indexing.models import IndexingCheck
 from app.measurement import store
+from app.scheduler.models import ScheduledTask
 
 SECRETS = (
     "sk-live-LEAK",
@@ -265,3 +270,161 @@ def test_httpx_url_object_arg_is_redacted(tmp_path) -> None:
     assert "sign=[REDACTED]" in content
     assert "nonce=[REDACTED]" in content
     assert "]]" not in content
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "sig",
+        "SIG",
+        "sign",
+        "signature",
+        "x-signature",
+        "X-Signature",
+        "api_sig",
+        "_sig",
+        "sig_v1",
+        "sigv2",
+        "signatureV3",
+        "sign_v1",
+    ],
+)
+def test_signature_key_variants_are_sensitive(key: str) -> None:
+    assert is_sensitive_key(key) is True
+
+
+@pytest.mark.parametrize("key", ["design", "assign", "signal", "sigma", "keep", "page"])
+def test_benign_keys_are_not_treated_as_signature(key: str) -> None:
+    assert is_sensitive_key(key) is False
+
+
+def test_signature_variants_are_redacted_in_logs(tmp_path) -> None:
+    secret = "SIG_SECRET_VARIANTS"
+    log_path = tmp_path / "sig.log"
+    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.addFilter(RedactionFilter())
+    logger = logging.getLogger("aigeo.redaction.sig")
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    url = (
+        f"https://example.com/?sig={secret}&signature={secret}"
+        f"&x-signature={secret}&api_sig={secret}&_sig={secret}&keep=1"
+    )
+    try:
+        logger.info("sitemap crawl %s", url)
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+
+    content = log_path.read_text(encoding="utf-8")
+    assert secret not in content
+    assert "keep=1" in content
+
+
+def test_recheck_does_not_persist_or_echo_url_credentials(client, sample_site: str) -> None:
+    secret = "SIG_SECRET_RECHECK"
+    site_url = f"{sample_site}/?sig={secret}"
+    response = client.post(
+        "/api/v1/indexing/recheck",
+        json={
+            "site_url": site_url,
+            "key_pages": [f"{sample_site}/article?sign={secret}&nonce={secret}"],
+            "files": [],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert secret not in response.text
+    check_id = response.json()["id"]
+
+    detail = client.get(f"/api/v1/indexing/checks/{check_id}")
+    assert detail.status_code == 200
+    assert secret not in detail.text
+
+    with session_scope() as session:
+        row = session.get(IndexingCheck, check_id)
+        assert row is not None
+        stored = json.dumps(
+            {"site_url": row.site_url, "files": row.files, "pages": row.pages},
+            ensure_ascii=False,
+        )
+    assert secret not in stored
+    assert "REDACTED" in stored
+
+
+def test_scheduled_target_is_persisted_without_credentials(client) -> None:
+    secret = "TOK_SECRET_SCHEDULE"
+    created = client.post(
+        "/api/v1/schedules",
+        json={
+            "kind": "indexing_recheck",
+            "site_url": f"https://example.com/?token={secret}",
+            "key_pages": [f"https://example.com/a?api_sig={secret}"],
+            "interval_seconds": 3600,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert secret not in created.text
+    schedule_id = created.json()["id"]
+
+    detail = client.get(f"/api/v1/schedules/{schedule_id}")
+    assert detail.status_code == 200
+    assert secret not in detail.text
+
+    with session_scope() as session:
+        task = session.get(ScheduledTask, schedule_id)
+        assert task is not None
+        stored = json.dumps(task.target, ensure_ascii=False)
+    assert secret not in stored
+    assert "REDACTED" in stored
+
+
+def test_alerts_do_not_persist_or_return_url_credentials(client) -> None:
+    secret = "SIG_SECRET_ALERT"
+    url = f"https://example.com/?sig={secret}&token={secret}"
+    with session_scope() as session:
+        alert = create_alert(
+            session,
+            kind="indexing_status_changed",
+            severity="warning",
+            title=f"收录状态变化：{url}",
+            message=f"复检地址 {url} 出现变化",
+            entity_type="site",
+            entity_id=url,
+            data={"site_url": url, "nested": {"url": url}},
+        )
+        alert_id = alert.id
+
+    listing = client.get("/api/v1/alerts")
+    assert listing.status_code == 200
+    assert secret not in listing.text
+
+    with session_scope() as session:
+        row = session.get(Alert, alert_id)
+        assert row is not None
+        stored = json.dumps(
+            {
+                "title": row.title,
+                "message": row.message,
+                "entity_id": row.entity_id,
+                "data": row.data,
+            },
+            ensure_ascii=False,
+        )
+    assert secret not in stored
+    assert "REDACTED" in stored
+
+
+def test_sitemap_cross_origin_error_does_not_echo_credentials(client, sample_site: str) -> None:
+    secret = "SIG_SECRET_SITEMAP"
+    response = client.post(
+        "/api/v1/indexing/sitemap",
+        json={
+            "site_url": f"{sample_site}/article",
+            "max_depth": 0,
+            "extra_urls": [f"https://other.example/a?sig={secret}&x-signature={secret}"],
+        },
+    )
+    assert response.status_code == 422
+    assert secret not in response.text
+    assert "REDACTED" in response.text

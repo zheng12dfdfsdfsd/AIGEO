@@ -72,6 +72,43 @@ def _meta_content(soup: BeautifulSoup, *, name: str | None = None, prop: str | N
     return ""
 
 
+def _split_links(root, base_url: str) -> tuple[set[str], set[str]]:
+    """从给定 DOM 子树中抽出同源/跨域链接（去 fragment、去重）。"""
+    base_host = urlsplit(base_url).hostname or ""
+    internal: set[str] = set()
+    external: set[str] = set()
+    for tag in root.find_all("a", href=True):
+        href = str(tag["href"]).strip()
+        if not href or href.startswith(_SKIP_LINK_PREFIXES):
+            continue
+        absolute = urljoin(base_url, href)
+        parts = urlsplit(absolute)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            continue
+        clean = absolute.split("#", 1)[0]
+        if parts.hostname.lower() == base_host.lower():
+            internal.add(clean)
+        else:
+            external.add(clean)
+    return internal, external
+
+
+def extract_internal_links(html: str, base_url: str) -> list[str]:
+    """抽取整页同源链接（含 nav / footer / aside）。
+
+    正文解析会移除导航等模板区域（避免污染评分），但 sitemap 发现需要覆盖
+    全站导航、页脚与侧栏，因此单独提供整页链接入口。
+    """
+    try:
+        soup = BeautifulSoup(html, "html.parser")
+    except Exception as exc:  # BeautifulSoup 对极端畸形输入抛出解析异常
+        raise ParseFailedError(f"HTML 解析失败：{exc}") from exc
+    for tag in soup(("script", "style", "noscript", "template")):
+        tag.decompose()
+    internal, _ = _split_links(soup, base_url)
+    return sorted(internal)
+
+
 def parse_html(html: str, base_url: str) -> PageContent:
     try:
         soup = BeautifulSoup(html, "html.parser")
@@ -121,22 +158,7 @@ def parse_html(html: str, base_url: str) -> PageContent:
     lines = [normalize_whitespace(line) for line in container.get_text("\n").splitlines()]
     text = "\n".join(line for line in lines if line)
 
-    base_host = urlsplit(base_url).hostname or ""
-    internal: set[str] = set()
-    external: set[str] = set()
-    for tag in container.find_all("a", href=True):
-        href = str(tag["href"]).strip()
-        if not href or href.startswith(_SKIP_LINK_PREFIXES):
-            continue
-        absolute = urljoin(base_url, href)
-        parts = urlsplit(absolute)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            continue
-        clean = absolute.split("#", 1)[0]
-        if parts.hostname.lower() == base_host.lower():
-            internal.add(clean)
-        else:
-            external.add(clean)
+    internal, external = _split_links(container, base_url)
 
     images = container.find_all("img")
     image_with_alt = sum(1 for tag in images if str(tag.get("alt", "")).strip())

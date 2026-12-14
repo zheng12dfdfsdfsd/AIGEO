@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response
 
 from app.api.errors import ApiError
 from app.core.audit_service import as_utc
+from app.core.redaction import redact_url
 from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
 from app.db.session import session_scope
@@ -31,11 +32,12 @@ router = APIRouter(prefix="/schedules", tags=["schedules"])
 
 def _summary(task: ScheduledTask) -> ScheduleSummary:
     target = task.target or {}
+    raw_site = target.get("site_url")
     return ScheduleSummary(
         id=task.id,
         kind=task.kind,
-        site_url=target.get("site_url"),
-        key_pages=list(target.get("key_pages") or []),
+        site_url=redact_url(raw_site) if raw_site else None,
+        key_pages=[redact_url(item) for item in target.get("key_pages") or []],
         question_set_id=target.get("question_set_id"),
         platforms=list(target.get("platforms") or []),
         label=target.get("label"),
@@ -101,7 +103,11 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
             key_pages = [normalize_url(url).url for url in payload.key_pages]
         except InvalidUrlError as exc:
             raise ApiError(422, exc.code, exc.message) from exc
-        target = {"site_url": site.url, "key_pages": key_pages}
+        # 定时任务会被持久化并由后续进程执行；凭据型查询参数不允许落库。
+        target = {
+            "site_url": redact_url(site.url),
+            "key_pages": [redact_url(url) for url in key_pages],
+        }
     else:
         if not (payload.question_set_id or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "定时监测任务必须提供 question_set_id")
@@ -160,7 +166,9 @@ def update_schedule(scheduleId: str, payload: ScheduleUpdateRequest) -> Schedule
             if task.kind != "indexing_recheck":
                 raise ApiError(422, "VALIDATION_ERROR", "只有收录复检任务可以更新 key_pages")
             try:
-                target["key_pages"] = [normalize_url(url).url for url in payload.key_pages]
+                target["key_pages"] = [
+                    redact_url(normalize_url(url).url) for url in payload.key_pages
+                ]
             except InvalidUrlError as exc:
                 raise ApiError(422, exc.code, exc.message) from exc
         if payload.platforms is not None:

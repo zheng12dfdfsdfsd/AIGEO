@@ -11,10 +11,11 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from app.config import Settings
+from app.core.redaction import redact_text, redact_url
 from app.core.urls import normalize_url
 from app.crawler.errors import CrawlError, InvalidUrlError
 from app.crawler.fetcher import PageFetcher
-from app.crawler.parser import parse_html
+from app.crawler.parser import extract_internal_links, parse_html
 from app.indexing.generator import build_sitemap_xml, site_origin
 
 
@@ -60,6 +61,8 @@ class SitemapCrawler:
         origin = _origin(root.final_url)
         root_url = normalize_url(root.final_url).url
         root_page = parse_html(root.html, root.final_url)
+        # sitemap 发现要覆盖导航、页脚与侧栏，不能只看正文容器内的链接。
+        root_links = extract_internal_links(root.html, root.final_url)
 
         seen: set[str] = {root_url}
         urls: list[str] = [root_url]
@@ -73,7 +76,7 @@ class SitemapCrawler:
         skipped: list[dict] = []
         queue: list[tuple[str, int]] = []
         if max_depth > 0:
-            queue.extend((link, 1) for link in root_page.internal_links)
+            queue.extend((link, 1) for link in root_links)
 
         truncated = False
         while queue:
@@ -104,7 +107,10 @@ class SitemapCrawler:
             urls.append(final)
             pages.append({"url": final, "title": page.title, "depth": depth})
             if depth < max_depth:
-                queue.extend((link, depth + 1) for link in page.internal_links)
+                queue.extend(
+                    (link, depth + 1)
+                    for link in extract_internal_links(fetched.html, fetched.final_url)
+                )
 
         for raw in extra_urls or []:
             extra = normalize_url(raw).url
@@ -116,11 +122,21 @@ class SitemapCrawler:
             urls.append(extra)
             pages.append({"url": extra, "title": "", "depth": 0})
 
+        # 抓取阶段可以使用带凭据的 URL，但返回与 sitemap.xml 产物不能回显敏感参数。
+        safe_urls = list(dict.fromkeys(redact_url(item) for item in urls))
+        safe_pages = [{**item, "url": redact_url(item["url"])} for item in pages]
+        safe_skipped = [
+            {
+                "url": redact_url(item.get("url")),
+                "reason": redact_text(item.get("reason")),
+            }
+            for item in skipped
+        ]
         result = SitemapCrawlResult(
-            site_url=site_origin(root.final_url),
-            urls=urls,
-            pages=pages,
-            skipped=skipped,
+            site_url=redact_url(site_origin(root.final_url)),
+            urls=safe_urls,
+            pages=safe_pages,
+            skipped=safe_skipped,
             stats={
                 "crawled": len(pages),
                 "skipped": len(skipped),

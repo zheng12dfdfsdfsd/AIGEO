@@ -9,6 +9,7 @@
     GEO_MEASUREMENT_MAX_ATTEMPTS=3
     GEO_MEASUREMENT_RETRY_BASE_SECONDS=1.0
     GEO_MEASUREMENT_RETRY_MAX_SECONDS=8.0
+    GEO_MEASUREMENT_CALL_DEADLINE_SECONDS=120  # 单次调用总时限（含重试与退避）
     # 网页版会话（豆包/千问）：单账号串行、10–20s 间隔、≤6 次/分钟、连续失败熔断
     GEO_MEASUREMENT_WEB_INTERVAL_SECONDS=15
     GEO_MEASUREMENT_WEB_INTERVAL_JITTER=0.3
@@ -31,6 +32,7 @@ from dataclasses import dataclass
 
 from app.core.redaction import redact_text, redact_url
 from app.measurement.constants import (
+    DEFAULT_CALL_DEADLINE_SECONDS,
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_MAX_CONCURRENCY,
     DEFAULT_MIN_INTERVAL_SECONDS,
@@ -70,6 +72,7 @@ class MeasurementSettings:
     max_attempts: int = DEFAULT_MAX_ATTEMPTS
     retry_base_seconds: float = DEFAULT_RETRY_BASE_SECONDS
     retry_max_seconds: float = DEFAULT_RETRY_MAX_SECONDS
+    call_deadline_seconds: float = DEFAULT_CALL_DEADLINE_SECONDS
     web_interval_seconds: float = DEFAULT_WEB_INTERVAL_SECONDS
     web_interval_jitter: float = DEFAULT_WEB_INTERVAL_JITTER
     web_max_per_minute: int = DEFAULT_WEB_MAX_PER_MINUTE
@@ -159,6 +162,12 @@ def measurement_settings_from_env(
             "GEO_MEASUREMENT_RETRY_MAX_SECONDS",
             DEFAULT_RETRY_MAX_SECONDS,
             minimum=0.0,
+        ),
+        call_deadline_seconds=_float_env(
+            source,
+            "GEO_MEASUREMENT_CALL_DEADLINE_SECONDS",
+            DEFAULT_CALL_DEADLINE_SECONDS,
+            minimum=1.0,
         ),
         web_interval_seconds=_float_env(
             source,

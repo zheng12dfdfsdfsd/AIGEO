@@ -28,6 +28,10 @@ DEFAULT_MAX_ATTEMPTS = 3
 # 指数退避：1s → 2s → 4s，上限 8s；有 Retry-After 时取两者较大值。
 DEFAULT_RETRY_BASE_SECONDS = 1.0
 DEFAULT_RETRY_MAX_SECONDS = 8.0
+# 单个（平台, 问题）调用的总时限（秒）：包含所有重试与退避等待。
+# 默认 120s 覆盖「30s 单次超时 × 3 次 + 退避」的最坏情况（约 93s），
+# 避免慢站点长期占用 Worker；可通过 GEO_MEASUREMENT_CALL_DEADLINE_SECONDS 覆盖。
+DEFAULT_CALL_DEADLINE_SECONDS = 120.0
 
 # ---------------------------------------------------------------------------
 # 网页版会话限速（docs/protocol/doubao-qwen.md §5.2 / §6.1）

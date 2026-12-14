@@ -165,7 +165,8 @@ def evaluate_audit_score_change(
     if previous is None or previous.score is None:
         return None
     delta = audit.score - previous.score
-    if abs(delta) <= thresholds.score_delta:
+    # 阈值语义为「大于等于」：变化正好等于阈值也要告警。
+    if abs(delta) < thresholds.score_delta:
         return None
     if delta < 0 and abs(delta) > thresholds.score_delta * 2:
         severity = "critical"
@@ -179,7 +180,7 @@ def evaluate_audit_score_change(
         severity=severity,
         title=f"诊断分数变化：{audit.normalized_url}（{previous.score} → {audit.score}）",
         message=(
-            f"分数变化 {delta:+d}，超过阈值 ±{thresholds.score_delta}；"
+            f"分数变化 {delta:+d}，达到或超过阈值 ±{thresholds.score_delta}；"
             f"上次任务 {previous.id}，本次任务 {audit.id}"
         ),
         entity_type="audit",

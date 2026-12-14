@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app.alerts.models import Alert
 from app.alerts.policy import AlertThresholds
 from app.alerts.rules import (
@@ -142,6 +144,44 @@ def test_audit_score_small_change_does_not_alert(fresh_db) -> None:
             evaluate_audit_score_change(session, audit=current, thresholds=THRESHOLDS)
             is None
         )
+
+
+@pytest.mark.parametrize(
+    ("delta", "should_alert"),
+    [(9, False), (10, True), (11, True), (-9, False), (-10, True), (-11, True)],
+)
+def test_audit_score_threshold_is_inclusive(
+    fresh_db, delta: int, should_alert: bool
+) -> None:
+    """阈值语义是「大于等于」：变化正好 10 分必须告警，9 分不告警。"""
+    baseline_score = 80
+    with session_scope() as session:
+        previous = Audit(
+            id=f"prev-{delta}",
+            url="https://example.com/threshold",
+            normalized_url="https://example.com/threshold",
+            status="succeeded",
+            stage="done",
+            score=baseline_score,
+            finished_at=T0,
+        )
+        current = Audit(
+            id=f"curr-{delta}",
+            url="https://example.com/threshold",
+            normalized_url="https://example.com/threshold",
+            status="succeeded",
+            stage="done",
+            score=baseline_score + delta,
+            finished_at=T0 + timedelta(hours=1),
+        )
+        session.add_all([previous, current])
+        session.flush()
+        alert = evaluate_audit_score_change(
+            session, audit=current, thresholds=THRESHOLDS
+        )
+    assert (alert is not None) is should_alert
+    if alert is not None:
+        assert alert.data["delta"] == delta
 
 
 def test_visibility_change_creates_alert(fresh_db) -> None:
