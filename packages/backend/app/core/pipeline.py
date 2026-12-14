@@ -10,7 +10,8 @@ from app.alerts.policy import thresholds_from_settings
 from app.alerts.rules import evaluate_audit_score_change
 from app.config import Settings
 from app.core.audit_service import add_event
-from app.core.redaction import redact_text
+from app.core.redaction import redact_text, redact_url
+from app.core.urls import take_fetch_url
 from app.crawler.errors import CrawlError
 from app.crawler.fetcher import PageFetcher
 from app.crawler.parser import parse_html
@@ -55,7 +56,7 @@ class AuditPipeline:
             if audit is None:
                 logger.error("任务不存在：%s", audit_id)
                 return
-            url = audit.url
+            url = take_fetch_url(audit_id) or audit.url
             self._stage(session, audit, "crawl", "开始抓取页面")
 
         try:
@@ -126,8 +127,9 @@ class AuditPipeline:
             dimensions=assessment.dimensions,
         )
         return AuditResult(
-            url=url,
-            final_url=fetched.final_url,
+            # 结果里的地址一律脱敏：数据库与接口都不能回显签名参数原值。
+            url=redact_url(url),
+            final_url=redact_url(fetched.final_url),
             fetched_at=_now(),
             fetch=FetchInfo(
                 http_status=fetched.status_code,
@@ -135,11 +137,11 @@ class AuditPipeline:
                 attempts=fetched.attempts,
                 bytes=fetched.bytes_read,
                 content_type=fetched.content_type,
-                redirect_chain=fetched.redirect_chain,
+                redirect_chain=[redact_url(item) for item in fetched.redirect_chain],
                 robots=RobotsInfo(
                     allowed=robots.allowed,
                     status=robots.status,
-                    robots_url=robots.robots_url,
+                    robots_url=redact_url(robots.robots_url),
                     reason=robots.reason,
                     crawl_delay=robots.crawl_delay,
                 )

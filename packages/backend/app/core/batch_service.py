@@ -8,8 +8,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event, as_utc, serialize_summary
-from app.core.redaction import redact_text
-from app.core.urls import normalize_url
+from app.core.redaction import redact_text, redact_url
+from app.core.urls import normalize_url, remember_fetch_url
 from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit, BatchJob
 from app.schemas.batch import BatchDetail, BatchRejectedItem, BatchSummary
@@ -27,10 +27,13 @@ def create_batch(
     for raw in urls:
         value = raw.strip()
         try:
-            normalized = normalize_url(value).url
+            # 用脱敏后的规范化地址去重，避免仅签名不同造成重复任务。
+            normalized = redact_url(normalize_url(value).url)
         except InvalidUrlError as exc:
             rejected.append(
-                BatchRejectedItem(url=value, code=exc.code, message=redact_text(exc.message))
+                BatchRejectedItem(
+                    url=redact_url(value), code=exc.code, message=redact_text(exc.message)
+                )
             )
             continue
         unique.setdefault(normalized, value)
@@ -43,9 +46,10 @@ def create_batch(
     session.flush()
 
     for normalized, raw in unique.items():
+        # 落库一律脱敏；抓取用的完整 URL 只保留在内存里。
         audit = Audit(
             id=str(uuid.uuid4()),
-            url=raw,
+            url=redact_url(raw),
             normalized_url=normalized,
             status="queued",
             stage="queued",
@@ -53,6 +57,7 @@ def create_batch(
         )
         session.add(audit)
         add_event(session, audit, stage="queued", status="queued", message="批量任务已入队")
+        remember_fetch_url(audit.id, raw)
     session.flush()
     return batch, rejected
 

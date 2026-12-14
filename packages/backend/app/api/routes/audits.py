@@ -15,7 +15,8 @@ from app.core.audit_service import (
     serialize_detail,
     serialize_summary,
 )
-from app.core.urls import normalize_url
+from app.core.redaction import redact_url
+from app.core.urls import normalize_url, remember_fetch_url
 from app.crawler.errors import InvalidUrlError
 from app.db.models import Audit
 from app.db.session import session_scope
@@ -36,8 +37,9 @@ router = APIRouter(prefix="/audits", tags=["audits"])
     summary="创建 URL 诊断任务（异步执行）",
 )
 def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummary:
+    raw_url = payload.url.strip()
     try:
-        normalized = normalize_url(payload.url)
+        normalized = normalize_url(raw_url)
     except InvalidUrlError as exc:
         raise ApiError(422, exc.code, exc.message) from exc
 
@@ -45,8 +47,9 @@ def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummar
     with session_scope() as session:
         audit = Audit(
             id=audit_id,
-            url=payload.url.strip(),
-            normalized_url=normalized.url,
+            # 落库一律脱敏；抓取用的完整 URL 只保留在内存里。
+            url=redact_url(raw_url),
+            normalized_url=redact_url(normalized.url),
             status="queued",
             stage="queued",
         )
@@ -55,6 +58,7 @@ def create_audit(payload: CreateAuditRequest, response: Response) -> AuditSummar
         session.flush()
         summary = serialize_summary(audit)
 
+    remember_fetch_url(audit_id, raw_url)
     response.headers["Location"] = f"/api/v1/audits/{audit_id}"
     return summary
 

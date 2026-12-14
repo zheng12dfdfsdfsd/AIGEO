@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlencode
 
 import pytest
+from sqlalchemy import select
 
 from app.alerts.models import Alert
 from app.alerts.service import create_alert
+from app.config import get_settings
+from app.core.pipeline import AuditPipeline
 from app.core.redaction import (
     REDACTED,
     RedactionFilter,
@@ -20,10 +25,12 @@ from app.core.redaction import (
     redact_url,
     redact_value,
 )
+from app.db.models import Audit, AuditEvent
 from app.db.session import session_scope
 from app.indexing.models import IndexingCheck
 from app.measurement import store
 from app.scheduler.models import ScheduledTask
+from tests.conftest import SIGNED_PATH_TOKEN
 
 SECRETS = (
     "sk-live-LEAK",
@@ -428,3 +435,228 @@ def test_sitemap_cross_origin_error_does_not_echo_credentials(client, sample_sit
     assert response.status_code == 422
     assert secret not in response.text
     assert "REDACTED" in response.text
+
+
+def test_legacy_audit_rows_are_redacted_on_read(client, sample_site: str) -> None:
+    """历史数据不迁移：库里已有的原始 URL 在读取与序列化出口必须脱敏。"""
+    secret = "LEGACY_AUDIT_SECRET"
+    created = client.post("/api/v1/audits", json={"url": f"{sample_site}/article"})
+    audit_id = created.json()["id"]
+    asyncio.run(AuditPipeline(get_settings()).execute(audit_id))
+
+    raw_url = f"{sample_site}/article?sig={secret}&token={secret}&design=keep"
+    with session_scope() as session:
+        row = session.get(Audit, audit_id)
+        assert row is not None and row.result is not None
+        row.url = raw_url
+        row.normalized_url = raw_url
+        result = dict(row.result)
+        fetch = dict(result["fetch"])
+        fetch["redirect_chain"] = [raw_url]
+        fetch["robots"] = {
+            **fetch["robots"],
+            "robots_url": f"{sample_site}/robots.txt?sig={secret}",
+        }
+        result["url"] = raw_url
+        result["final_url"] = raw_url
+        result["fetch"] = fetch
+        row.result = result
+        session.add(
+            AuditEvent(
+                audit_id=audit_id,
+                stage="crawl",
+                status="running",
+                message=f"已重定向到 {raw_url}",
+            )
+        )
+
+    detail = client.get(f"/api/v1/audits/{audit_id}")
+    assert detail.status_code == 200
+    assert secret not in detail.text
+    body = detail.json()
+    assert "design=keep" in body["url"]
+    assert "design=keep" in body["result"]["final_url"]
+    assert body["result"]["fetch"]["redirect_chain"]
+    assert REDACTED in (body["events"][-1]["message"] or "")
+
+    listing = client.get("/api/v1/audits?limit=10")
+    assert listing.status_code == 200
+    assert secret not in listing.text
+
+
+def _assert_secrets_absent(text: str, secrets: list[str]) -> None:
+    for secret in secrets:
+        assert secret not in text, f"发现未脱敏敏感值：{secret}"
+
+
+def _stored_audit_text(session, audit_ids: list[str]) -> str:
+    audits = list(session.scalars(select(Audit).where(Audit.id.in_(audit_ids))))
+    events = [
+        event.message
+        for event in session.scalars(
+            select(AuditEvent).where(AuditEvent.audit_id.in_(audit_ids))
+        )
+    ]
+    return json.dumps(
+        {
+            "audits": [
+                {
+                    "url": row.url,
+                    "normalized_url": row.normalized_url,
+                    "result": row.result,
+                }
+                for row in audits
+            ],
+            "events": events,
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_single_audit_redacts_url_credentials_everywhere(
+    client, sample_site: str, tmp_path
+) -> None:
+    """单条诊断：响应、audits 表、任务事件、日志都不能出现 URL 签名参数原值。"""
+    params = {
+        # /signed 只接受正确的签名，用来证明抓取仍使用内存中的完整 URL
+        "sig": SIGNED_PATH_TOKEN,
+        "sign": "SIGN_AUDIT_SINGLE",
+        "x-signature": "XSIG_AUDIT_SINGLE",
+        "api_sig": "APISIG_AUDIT_SINGLE",
+        "token": "TOKEN_AUDIT_SINGLE",
+        "design": "keep",
+        "assign": "keep",
+        "signal": "keep",
+    }
+    secrets = [value for key, value in params.items() if key not in ("design", "assign", "signal")]
+    url = f"{sample_site}/signed?{urlencode(params)}"
+
+    log_path = tmp_path / "audit-single.log"
+    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    install_redaction_filter()
+    httpx_logger = logging.getLogger("httpx")
+    previous_level = httpx_logger.level
+    httpx_logger.setLevel(logging.INFO)
+    try:
+        created = client.post("/api/v1/audits", json={"url": url})
+        assert created.status_code == 202, created.text
+        _assert_secrets_absent(created.text, secrets)
+        audit_id = created.json()["id"]
+
+        asyncio.run(AuditPipeline(get_settings()).execute(audit_id))
+
+        detail = client.get(f"/api/v1/audits/{audit_id}")
+        assert detail.status_code == 200
+        body = detail.json()
+        # 签名地址抓取成功：执行链路使用的仍是原始 URL
+        assert body["status"] == "succeeded", body.get("error")
+        assert body["result"]["fetch"]["http_status"] == 200
+        _assert_secrets_absent(detail.text, secrets)
+        assert "design=keep" in body["url"]
+        assert "assign=keep" in body["url"]
+        assert "signal=keep" in body["url"]
+        assert "sig=%5BREDACTED%5D" in body["url"]
+        assert "design=keep" in body["result"]["url"]
+        assert "design=keep" in body["result"]["final_url"]
+
+        listing = client.get("/api/v1/audits?limit=10")
+        assert listing.status_code == 200
+        _assert_secrets_absent(listing.text, secrets)
+
+        with session_scope() as session:
+            stored = _stored_audit_text(session, [audit_id])
+        _assert_secrets_absent(stored, secrets)
+        assert "%5BREDACTED%5D" in stored
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+        httpx_logger.setLevel(previous_level)
+
+    content = log_path.read_text(encoding="utf-8")
+    _assert_secrets_absent(content, secrets)
+    assert REDACTED in content
+
+
+def test_batch_audits_redact_url_credentials_everywhere(client, sample_site: str, tmp_path) -> None:
+    """批量诊断：入队、rejected、批次详情、audits 表、任务事件与日志都要脱敏。"""
+    signed = (
+        f"{sample_site}/signed?sig={SIGNED_PATH_TOKEN}&sign=BATCH_SIGN_A"
+        f"&x-signature=BATCH_XSIG_A&api_sig=BATCH_APISIG_A&token=BATCH_TOKEN_A&design=keep"
+    )
+    signed_other = f"{sample_site}/signed?sig={SIGNED_PATH_TOKEN}&token=BATCH_TOKEN_B&signal=keep"
+    rejected_url = "ftp://example.com/?sig=BATCH_REJECT_SIG&token=BATCH_REJECT_TOKEN"
+    secrets = [
+        SIGNED_PATH_TOKEN,
+        "BATCH_SIGN_A",
+        "BATCH_XSIG_A",
+        "BATCH_APISIG_A",
+        "BATCH_TOKEN_A",
+        "BATCH_TOKEN_B",
+        "BATCH_REJECT_SIG",
+        "BATCH_REJECT_TOKEN",
+    ]
+
+    log_path = tmp_path / "audit-batch.log"
+    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    install_redaction_filter()
+    httpx_logger = logging.getLogger("httpx")
+    previous_level = httpx_logger.level
+    httpx_logger.setLevel(logging.INFO)
+    try:
+        created = client.post(
+            "/api/v1/batches",
+            json={"urls": [signed, signed, signed_other, rejected_url]},
+        )
+        assert created.status_code == 202, created.text
+        _assert_secrets_absent(created.text, secrets)
+        body = created.json()
+        assert body["total"] == 2
+        assert len(body["rejected"]) == 1
+        assert "REDACTED" in body["rejected"][0]["url"]
+        batch_id = body["id"]
+
+        detail = client.get(f"/api/v1/batches/{batch_id}")
+        assert detail.status_code == 200
+        _assert_secrets_absent(detail.text, secrets)
+        for item in detail.json()["items"]:
+            asyncio.run(AuditPipeline(get_settings()).execute(item["id"]))
+
+        finished = client.get(f"/api/v1/batches/{batch_id}")
+        assert finished.status_code == 200
+        finished_body = finished.json()
+        _assert_secrets_absent(finished.text, secrets)
+        # 签名地址全部抓取成功，说明批量链路同样没有被脱敏破坏
+        assert finished_body["succeeded"] == 2, finished_body
+        assert all(item["status"] == "succeeded" for item in finished_body["items"])
+        assert any("design=keep" in item["url"] for item in finished_body["items"])
+        assert any("signal=keep" in item["url"] for item in finished_body["items"])
+
+        listing = client.get("/api/v1/audits?limit=100")
+        _assert_secrets_absent(listing.text, secrets)
+
+        with session_scope() as session:
+            audit_ids = [item["id"] for item in finished_body["items"]]
+            stored = _stored_audit_text(session, audit_ids)
+        _assert_secrets_absent(stored, secrets)
+        assert "%5BREDACTED%5D" in stored
+
+        # 全部非法时的 422 信封也不能回显签名值
+        invalid_only = client.post(
+            "/api/v1/batches", json={"urls": ["ftp://example.com/?api_sig=ONLY_BAD_SECRET"]}
+        )
+        assert invalid_only.status_code == 422
+        assert "ONLY_BAD_SECRET" not in invalid_only.text
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+        httpx_logger.setLevel(previous_level)
+
+    content = log_path.read_text(encoding="utf-8")
+    _assert_secrets_absent(content, secrets)
+    assert REDACTED in content

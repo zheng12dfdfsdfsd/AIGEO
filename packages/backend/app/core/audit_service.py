@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.redaction import redact_text
+from app.core.redaction import redact_text, redact_url
 from app.db.models import Audit, AuditEvent
 from app.schemas.audit import (
     AuditDetail,
@@ -26,13 +26,31 @@ def as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(UTC)
 
 
+def _redact_result(result: AuditResult) -> AuditResult:
+    """历史结果可能存了原始 URL，序列化出口统一脱敏。"""
+    return result.model_copy(
+        update={
+            "url": redact_url(result.url),
+            "final_url": redact_url(result.final_url),
+            "fetch": result.fetch.model_copy(
+                update={
+                    "redirect_chain": [redact_url(item) for item in result.fetch.redirect_chain],
+                    "robots": result.fetch.robots.model_copy(
+                        update={"robots_url": redact_url(result.fetch.robots.robots_url)}
+                    ),
+                }
+            ),
+        }
+    )
+
+
 def _summary(audit: Audit) -> AuditSummary:
     error = None
     if audit.error_code:
         error = ErrorInfo(code=audit.error_code, message=redact_text(audit.error_message or ""))
     return AuditSummary(
         id=audit.id,
-        url=audit.url,
+        url=redact_url(audit.url),
         status=audit.status,
         stage=audit.stage,
         score=audit.score,
@@ -52,7 +70,9 @@ def serialize_summary(audit: Audit) -> AuditSummary:
 
 def serialize_detail(audit: Audit, events: list[AuditEvent]) -> AuditDetail:
     base = _summary(audit)
-    result = AuditResult.model_validate(audit.result) if audit.result else None
+    result = (
+        _redact_result(AuditResult.model_validate(audit.result)) if audit.result else None
+    )
     return AuditDetail(
         **base.model_dump(),
         result=result,
@@ -60,7 +80,7 @@ def serialize_detail(audit: Audit, events: list[AuditEvent]) -> AuditDetail:
             AuditEventItem(
                 stage=event.stage,
                 status=event.status,
-                message=event.message,
+                message=redact_text(event.message) if event.message else None,
                 created_at=as_utc(event.created_at),
             )
             for event in events
