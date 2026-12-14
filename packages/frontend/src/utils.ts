@@ -117,7 +117,6 @@ export function isValidHost(hostname: string): boolean {
 }
 
 export function parseBatchUrls(text: string): { urls: string[]; invalid: string[] } {
-  const seen = new Set<string>();
   const urls: string[] = [];
   const invalid: string[] = [];
 
@@ -138,8 +137,7 @@ export function parseBatchUrls(text: string): { urls: string[]; invalid: string[
       invalid.push(value);
       continue;
     }
-    if (seen.has(candidate.href)) continue;
-    seen.add(candidate.href);
+    // 重复地址保留，交由批量接口按规范化 URL 统一去重
     urls.push(value);
   }
 

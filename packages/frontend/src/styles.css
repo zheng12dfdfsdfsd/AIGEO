@@ -558,6 +558,17 @@ select {
   color: var(--bad-text);
 }
 
+.status-partial {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.score-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .badge.severity-critical,
 .badge.severity-high {
   background: var(--bad-soft);

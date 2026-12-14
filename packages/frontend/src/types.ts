@@ -191,3 +191,29 @@ export interface CapabilitiesResponse {
   ai: AiCapability;
   crawler: Record<string, string | number | boolean>;
 }
+
+// 批量诊断（contracts/openapi.yaml：batches）
+export type BatchStatus = "queued" | "running" | "succeeded" | "failed" | "partial";
+
+export interface BatchCreateRequest {
+  urls: string[];
+  max_concurrency?: number;
+}
+
+export interface BatchSummary {
+  id: string;
+  status: BatchStatus;
+  total: number;
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  completed: number;
+  max_concurrency: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface BatchDetail extends BatchSummary {
+  items: AuditSummary[];
+}
