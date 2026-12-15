@@ -2,7 +2,7 @@
 
 配置全部来自环境变量（不写死密钥），命名规则：
 
-    GEO_PLATFORM=perplexity|doubao|kimi|openai_compatible|local
+    GEO_PLATFORM=perplexity|doubao|kimi|openai_compatible|gemini|chatgpt|local
     GEO_<PLATFORM>_API_KEY=...
     GEO_<PLATFORM>_BASE_URL=...   # 可选，缺省用平台官方地址
     GEO_<PLATFORM>_MODEL=...      # 豆包填推理接入点 ID
@@ -28,7 +28,9 @@ from app.platforms.base import (
     ChatPlatform,
     PlatformRuntime,
 )
+from app.platforms.chatgpt import ChatGPTPlatform
 from app.platforms.doubao import DoubaoPlatform
+from app.platforms.gemini import GeminiPlatform
 from app.platforms.kimi import KimiPlatform
 from app.platforms.local import LocalPlatform
 from app.platforms.openai_compatible import OpenAICompatiblePlatform
@@ -39,6 +41,8 @@ PLATFORM_CLASSES: dict[str, type[ChatPlatform]] = {
     "perplexity": PerplexityPlatform,
     "doubao": DoubaoPlatform,
     "kimi": KimiPlatform,
+    "gemini": GeminiPlatform,
+    "chatgpt": ChatGPTPlatform,
 }
 
 SUPPORTED_PLATFORMS: tuple[str, ...] = ("local", *PLATFORM_CLASSES)

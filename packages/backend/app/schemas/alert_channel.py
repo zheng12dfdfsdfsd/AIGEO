@@ -22,19 +22,19 @@ AlertTestStatus = Literal["succeeded", "failed"]
 class EmailChannelConfig(BaseModel):
     """SMTP 投递参数；``password`` 只在创建/更新时写入加密列。"""
 
-    smtp_host: str = Field(min_length=1, max_length=255)
+    smtp_host: str = Field(max_length=255)
     smtp_port: int = Field(default=587, ge=1, le=65535)
     tls_mode: Literal["none", "starttls", "ssl"] = "starttls"
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=1024)
-    from_address: str = Field(min_length=3, max_length=320)
+    from_address: str = Field(max_length=320)
     to: list[str] = Field(default_factory=list, max_length=20)
 
 
 class WebhookChannelConfig(BaseModel):
     """Webhook 投递参数；``secret`` 用于 ``X-GEO-Signature``（HMAC-SHA256）。"""
 
-    url: str = Field(min_length=1, max_length=2048)
+    url: str = Field(max_length=2048)
     headers: dict[str, str] = Field(default_factory=dict)
     secret: str | None = Field(default=None, max_length=1024)
 

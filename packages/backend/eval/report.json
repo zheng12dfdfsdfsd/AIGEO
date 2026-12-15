@@ -5,39 +5,51 @@
   },
   "groups": {
     "bad": {
-      "count": 7,
-      "improved_samples": 0,
+      "count": 15,
+      "improved_percent": 80.0,
+      "improved_ratio": 0.8,
+      "improved_samples": 12,
       "max_keyword_density": 45.57,
-      "method_coverage_after_avg": 17.4,
-      "method_coverage_before_avg": 17.4,
-      "programmatic_after_avg": 44.3,
-      "programmatic_before_avg": 44.3,
-      "programmatic_before_max": 45,
+      "method_coverage_after_avg": 19.1,
+      "method_coverage_before_avg": 18.1,
+      "method_coverage_delta_avg": 1.0,
+      "programmatic_after_avg": 47.4,
+      "programmatic_before_avg": 44.2,
+      "programmatic_before_max": 48,
       "programmatic_before_min": 40,
+      "programmatic_delta_avg": 3.2,
       "stuffing_flagged": 1
     },
     "good": {
-      "count": 7,
+      "count": 15,
+      "improved_percent": 0.0,
+      "improved_ratio": 0.0,
       "improved_samples": 0,
-      "max_keyword_density": 3.78,
-      "method_coverage_after_avg": 65.4,
-      "method_coverage_before_avg": 65.4,
-      "programmatic_after_avg": 79.9,
-      "programmatic_before_avg": 79.9,
+      "max_keyword_density": 4.9,
+      "method_coverage_after_avg": 68.5,
+      "method_coverage_before_avg": 62.1,
+      "method_coverage_delta_avg": 6.4,
+      "programmatic_after_avg": 78.3,
+      "programmatic_before_avg": 78.3,
       "programmatic_before_max": 87,
       "programmatic_before_min": 77,
+      "programmatic_delta_avg": 0.0,
       "stuffing_flagged": 0
     },
     "medium": {
-      "count": 7,
-      "improved_samples": 7,
+      "count": 15,
+      "improved_percent": 100.0,
+      "improved_ratio": 1.0,
+      "improved_samples": 15,
       "max_keyword_density": 7.67,
-      "method_coverage_after_avg": 28.1,
-      "method_coverage_before_avg": 28.1,
-      "programmatic_after_avg": 69.3,
-      "programmatic_before_avg": 59.3,
+      "method_coverage_after_avg": 29.1,
+      "method_coverage_before_avg": 25.4,
+      "method_coverage_delta_avg": 3.7,
+      "programmatic_after_avg": 66.5,
+      "programmatic_before_avg": 56.5,
       "programmatic_before_max": 65,
-      "programmatic_before_min": 57,
+      "programmatic_before_min": 52,
+      "programmatic_delta_avg": 10.0,
       "stuffing_flagged": 0
     }
   },
@@ -115,7 +127,7 @@
     ]
   },
   "rules_version": "1.0.0",
-  "sample_count": 21,
+  "sample_count": 45,
   "samples": [
     {
       "applied_artifacts": [
@@ -142,22 +154,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 23,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 8.82,
-      "method_coverage_after": 18,
+      "method_coverage_after": 19,
       "method_coverage_before": 18,
       "name": "bad_02_company_intro",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -165,22 +180,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 23,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 7.41,
-      "method_coverage_after": 18,
+      "method_coverage_after": 19,
       "method_coverage_before": 18,
       "name": "bad_03_service",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -188,22 +206,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 24,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 8.6,
-      "method_coverage_after": 18,
+      "method_coverage_after": 19,
       "method_coverage_before": 18,
       "name": "bad_04_campaign",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -211,22 +232,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 22,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 0.0,
-      "method_coverage_after": 18,
+      "method_coverage_after": 19,
       "method_coverage_before": 18,
       "name": "bad_05_contact",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -234,22 +258,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 23,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 5.56,
-      "method_coverage_after": 13,
+      "method_coverage_after": 15,
       "method_coverage_before": 13,
       "name": "bad_06_opinion",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -257,22 +284,25 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
         "json_ld"
       ],
-      "delta": 0,
-      "diff_lines": 16,
-      "final_after": 45,
+      "delta": 4,
+      "diff_lines": 24,
+      "final_after": 49,
       "final_before": 45,
       "grade_after": "C",
       "grade_before": "C",
       "group": "bad",
-      "improved_rules": [],
+      "improved_rules": [
+        "lists"
+      ],
       "issue_count_before": 10,
       "max_keyword_density": 45.57,
-      "method_coverage_after": 19,
+      "method_coverage_after": 21,
       "method_coverage_before": 19,
       "name": "bad_07_stuffing",
-      "programmatic_after": 45,
+      "programmatic_after": 49,
       "programmatic_before": 45,
       "regressed_rules": [],
       "stable": true,
@@ -280,10 +310,213 @@
     },
     {
       "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 23,
+      "final_after": 52,
+      "final_before": 48,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 9,
+      "max_keyword_density": 5.8,
+      "method_coverage_after": 26,
+      "method_coverage_before": 24,
+      "name": "bad_08_hiring",
+      "programmatic_after": 52,
+      "programmatic_before": 48,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 22,
+      "final_after": 49,
+      "final_before": 45,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 10,
+      "max_keyword_density": 7.02,
+      "method_coverage_after": 19,
+      "method_coverage_before": 18,
+      "name": "bad_09_release_note",
+      "programmatic_after": 49,
+      "programmatic_before": 45,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 22,
+      "final_after": 49,
+      "final_before": 45,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 10,
+      "max_keyword_density": 13.04,
+      "method_coverage_after": 19,
+      "method_coverage_before": 18,
+      "name": "bad_10_meeting",
+      "programmatic_after": 49,
+      "programmatic_before": 45,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 23,
+      "final_after": 49,
+      "final_before": 45,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 10,
+      "max_keyword_density": 13.64,
+      "method_coverage_after": 19,
+      "method_coverage_before": 18,
+      "name": "bad_11_store_opening",
+      "programmatic_after": 49,
+      "programmatic_before": 45,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 22,
+      "final_after": 49,
+      "final_before": 45,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 10,
+      "max_keyword_density": 12.77,
+      "method_coverage_after": 19,
+      "method_coverage_before": 18,
+      "name": "bad_12_training",
+      "programmatic_after": 49,
+      "programmatic_before": 45,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
         "json_ld"
       ],
       "delta": 0,
       "diff_lines": 16,
+      "final_after": 40,
+      "final_before": 40,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [],
+      "issue_count_before": 11,
+      "max_keyword_density": 0.0,
+      "method_coverage_after": 18,
+      "method_coverage_before": 18,
+      "name": "bad_13_slogan",
+      "programmatic_after": 40,
+      "programmatic_before": 40,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "structure_block",
+        "json_ld"
+      ],
+      "delta": 4,
+      "diff_lines": 22,
+      "final_after": 49,
+      "final_before": 45,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [
+        "lists"
+      ],
+      "issue_count_before": 10,
+      "max_keyword_density": 0.0,
+      "method_coverage_after": 19,
+      "method_coverage_before": 18,
+      "name": "bad_14_after_sales",
+      "programmatic_after": 49,
+      "programmatic_before": 45,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 16,
+      "final_after": 40,
+      "final_before": 40,
+      "grade_after": "C",
+      "grade_before": "C",
+      "group": "bad",
+      "improved_rules": [],
+      "issue_count_before": 11,
+      "max_keyword_density": 21.05,
+      "method_coverage_after": 18,
+      "method_coverage_before": 18,
+      "name": "bad_15_festival",
+      "programmatic_after": 40,
+      "programmatic_before": 40,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 39,
       "final_after": 87,
       "final_before": 87,
       "grade_after": "S",
@@ -292,7 +525,7 @@
       "improved_rules": [],
       "issue_count_before": 1,
       "max_keyword_density": 2.39,
-      "method_coverage_after": 73,
+      "method_coverage_after": 86,
       "method_coverage_before": 73,
       "name": "good_01_geo_evidence",
       "programmatic_after": 87,
@@ -303,10 +536,12 @@
     },
     {
       "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 30,
       "final_after": 77,
       "final_before": 77,
       "grade_after": "A",
@@ -315,7 +550,7 @@
       "improved_rules": [],
       "issue_count_before": 1,
       "max_keyword_density": 3.17,
-      "method_coverage_after": 72,
+      "method_coverage_after": 79,
       "method_coverage_before": 72,
       "name": "good_02_data_pipeline",
       "programmatic_after": 77,
@@ -326,10 +561,11 @@
     },
     {
       "applied_artifacts": [
+        "quotation_attribution",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 30,
       "final_after": 77,
       "final_before": 77,
       "grade_after": "A",
@@ -338,7 +574,7 @@
       "improved_rules": [],
       "issue_count_before": 1,
       "max_keyword_density": 3.78,
-      "method_coverage_after": 60,
+      "method_coverage_after": 73,
       "method_coverage_before": 60,
       "name": "good_03_ecommerce_conversion",
       "programmatic_after": 77,
@@ -349,10 +585,11 @@
     },
     {
       "applied_artifacts": [
+        "quotation_attribution",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 41,
       "final_after": 82,
       "final_before": 82,
       "grade_after": "A",
@@ -361,7 +598,7 @@
       "improved_rules": [],
       "issue_count_before": 1,
       "max_keyword_density": 1.76,
-      "method_coverage_after": 78,
+      "method_coverage_after": 92,
       "method_coverage_before": 78,
       "name": "good_04_education_assessment",
       "programmatic_after": 82,
@@ -372,10 +609,11 @@
     },
     {
       "applied_artifacts": [
+        "cite_sources",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 21,
       "final_after": 77,
       "final_before": 77,
       "grade_after": "A",
@@ -395,10 +633,11 @@
     },
     {
       "applied_artifacts": [
+        "cite_sources",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 21,
       "final_after": 77,
       "final_before": 77,
       "grade_after": "A",
@@ -418,10 +657,11 @@
     },
     {
       "applied_artifacts": [
+        "cite_sources",
         "json_ld"
       ],
       "delta": 0,
-      "diff_lines": 16,
+      "diff_lines": 21,
       "final_after": 82,
       "final_before": 82,
       "grade_after": "A",
@@ -435,6 +675,205 @@
       "name": "good_07_saas_onboarding",
       "programmatic_after": 82,
       "programmatic_before": 82,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 30,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 1,
+      "max_keyword_density": 2.61,
+      "method_coverage_after": 64,
+      "method_coverage_before": 57,
+      "name": "good_08_saas_onboarding",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 21,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 3.4,
+      "method_coverage_after": 48,
+      "method_coverage_before": 48,
+      "name": "good_09_supplier_quality",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 47,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 4.64,
+      "method_coverage_after": 87,
+      "method_coverage_before": 73,
+      "name": "good_10_health_writing",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "statistics_block",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 25,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 3.25,
+      "method_coverage_after": 42,
+      "method_coverage_before": 42,
+      "name": "good_11_travel_expense",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
+        "statistics_block",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 43,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 4.9,
+      "method_coverage_after": 79,
+      "method_coverage_before": 65,
+      "name": "good_12_data_compliance",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 30,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 4.11,
+      "method_coverage_after": 67,
+      "method_coverage_before": 60,
+      "name": "good_13_structured_interview",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 21,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 3.48,
+      "method_coverage_after": 60,
+      "method_coverage_before": 60,
+      "name": "good_14_family_budget",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "cite_sources",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 0,
+      "diff_lines": 30,
+      "final_after": 77,
+      "final_before": 77,
+      "grade_after": "A",
+      "grade_before": "A",
+      "group": "good",
+      "improved_rules": [],
+      "issue_count_before": 2,
+      "max_keyword_density": 3.54,
+      "method_coverage_after": 76,
+      "method_coverage_before": 69,
+      "name": "good_15_learning_plan",
+      "programmatic_after": 77,
+      "programmatic_before": 77,
       "regressed_rules": [],
       "stable": true,
       "stuffing_flagged": false
@@ -470,10 +909,11 @@
     {
       "applied_artifacts": [
         "faq_block",
+        "quotation_attribution",
         "json_ld"
       ],
       "delta": 10,
-      "diff_lines": 56,
+      "diff_lines": 60,
       "final_after": 75,
       "final_before": 65,
       "grade_after": "A",
@@ -486,7 +926,7 @@
       ],
       "issue_count_before": 4,
       "max_keyword_density": 5.14,
-      "method_coverage_after": 42,
+      "method_coverage_after": 56,
       "method_coverage_before": 42,
       "name": "medium_02_dashboard",
       "programmatic_after": 75,
@@ -582,10 +1022,11 @@
     {
       "applied_artifacts": [
         "faq_block",
+        "quotation_attribution",
         "json_ld"
       ],
       "delta": 10,
-      "diff_lines": 56,
+      "diff_lines": 65,
       "final_after": 67,
       "final_before": 57,
       "grade_after": "B",
@@ -598,9 +1039,38 @@
       ],
       "issue_count_before": 6,
       "max_keyword_density": 7.67,
-      "method_coverage_after": 28,
+      "method_coverage_after": 42,
       "method_coverage_before": 28,
       "name": "medium_06_inspection",
+      "programmatic_after": 67,
+      "programmatic_before": 57,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 65,
+      "final_after": 67,
+      "final_before": 57,
+      "grade_after": "B",
+      "grade_before": "B",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 5,
+      "max_keyword_density": 4.07,
+      "method_coverage_after": 44,
+      "method_coverage_before": 30,
+      "name": "medium_07_saas_pricing",
       "programmatic_after": 67,
       "programmatic_before": 57,
       "regressed_rules": [],
@@ -624,13 +1094,210 @@
         "headings",
         "faq"
       ],
-      "issue_count_before": 5,
-      "max_keyword_density": 4.07,
-      "method_coverage_after": 30,
-      "method_coverage_before": 30,
-      "name": "medium_07_saas_pricing",
+      "issue_count_before": 6,
+      "max_keyword_density": 4.49,
+      "method_coverage_after": 19,
+      "method_coverage_before": 19,
+      "name": "medium_08_community_operation",
       "programmatic_after": 67,
       "programmatic_before": 57,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 65,
+      "final_before": 55,
+      "grade_after": "B",
+      "grade_before": "B",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 6,
+      "max_keyword_density": 3.37,
+      "method_coverage_after": 26,
+      "method_coverage_before": 26,
+      "name": "medium_09_store_display",
+      "programmatic_after": 65,
+      "programmatic_before": 55,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 62,
+      "final_before": 52,
+      "grade_after": "B",
+      "grade_before": "C",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 7,
+      "max_keyword_density": 4.11,
+      "method_coverage_after": 19,
+      "method_coverage_before": 19,
+      "name": "medium_10_project_retro",
+      "programmatic_after": 62,
+      "programmatic_before": 52,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 70,
+      "final_before": 60,
+      "grade_after": "A",
+      "grade_before": "B",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 5,
+      "max_keyword_density": 3.73,
+      "method_coverage_after": 33,
+      "method_coverage_before": 33,
+      "name": "medium_11_content_calendar",
+      "programmatic_after": 70,
+      "programmatic_before": 60,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 62,
+      "final_before": 52,
+      "grade_after": "B",
+      "grade_before": "C",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 7,
+      "max_keyword_density": 4.38,
+      "method_coverage_after": 19,
+      "method_coverage_before": 19,
+      "name": "medium_12_remote_weekly",
+      "programmatic_after": 62,
+      "programmatic_before": 52,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 62,
+      "final_before": 52,
+      "grade_after": "B",
+      "grade_before": "C",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 7,
+      "max_keyword_density": 5.82,
+      "method_coverage_after": 19,
+      "method_coverage_before": 19,
+      "name": "medium_13_procurement_negotiation",
+      "programmatic_after": 62,
+      "programmatic_before": 52,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "quotation_attribution",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 65,
+      "final_after": 62,
+      "final_before": 52,
+      "grade_after": "B",
+      "grade_before": "C",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 7,
+      "max_keyword_density": 4.83,
+      "method_coverage_after": 44,
+      "method_coverage_before": 30,
+      "name": "medium_14_user_interview",
+      "programmatic_after": 62,
+      "programmatic_before": 52,
+      "regressed_rules": [],
+      "stable": true,
+      "stuffing_flagged": false
+    },
+    {
+      "applied_artifacts": [
+        "faq_block",
+        "json_ld"
+      ],
+      "delta": 10,
+      "diff_lines": 56,
+      "final_after": 62,
+      "final_before": 52,
+      "grade_after": "B",
+      "grade_before": "C",
+      "group": "medium",
+      "improved_rules": [
+        "word_count",
+        "headings",
+        "faq"
+      ],
+      "issue_count_before": 7,
+      "max_keyword_density": 3.52,
+      "method_coverage_after": 19,
+      "method_coverage_before": 19,
+      "name": "medium_15_time_management",
+      "programmatic_after": 62,
+      "programmatic_before": 52,
       "regressed_rules": [],
       "stable": true,
       "stuffing_flagged": false

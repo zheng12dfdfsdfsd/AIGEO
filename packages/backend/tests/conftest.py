@@ -26,6 +26,10 @@ os.environ["ARTIFACTS_DIR"] = f"{_TMP_DIR}/artifacts"
 # 固定测试密钥（Fernet base64url 32 字节），仅用于本地测试，不是真实凭据。
 URL_SEAL_KEY = "W-0AVBqgY9zVUd18DMlb701H5MVKbiHZ0fk2tTMtkoY="
 os.environ["GEO_URL_SEAL_KEY"] = URL_SEAL_KEY
+# 告警外发测试使用本地假 SMTP / webhook；仅放行回环地址，其余私网仍拦截。
+os.environ["ALERT_DELIVERY_TARGET_ALLOWLIST"] = "127.0.0.1,localhost"
+os.environ["ALERT_DELIVERY_RETRY_BASE_SECONDS"] = "1"
+os.environ["ALERT_DELIVERY_RETRY_MAX_SECONDS"] = "4"
 
 import pytest  # noqa: E402
 

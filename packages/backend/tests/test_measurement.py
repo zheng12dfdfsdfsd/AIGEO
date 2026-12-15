@@ -692,6 +692,8 @@ def test_api_without_key_never_creates_results(client, monkeypatch) -> None:
         "perplexity",
         "doubao",
         "kimi",
+        "gemini",
+        "chatgpt",
         "doubao_web",
         "qwen_web",
     }

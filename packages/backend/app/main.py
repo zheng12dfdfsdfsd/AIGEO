@@ -15,7 +15,6 @@ from app.api.routes import (
     admin,
     audits,
     batches,
-    contract_placeholders,
     indexing,
     metrics,
     rewrites,
@@ -82,12 +81,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(measurement_router.router, prefix=settings.api_prefix)
     app.include_router(schedules.router, prefix=settings.api_prefix)
     app.include_router(alerts_router.router, prefix=settings.api_prefix)
+    app.include_router(alerts_router.channel_router, prefix=settings.api_prefix)
     app.include_router(sites.router, prefix=settings.api_prefix)
     app.include_router(artifacts_router.router, prefix=settings.api_prefix)
     app.include_router(rewrites.router, prefix=settings.api_prefix)
     app.include_router(admin.router, prefix=settings.api_prefix)
-    # 1.6.0 契约占位：仅注册 operation，统一返回 501，见模块内说明。
-    app.include_router(contract_placeholders.router, prefix=settings.api_prefix)
     return app
 
 

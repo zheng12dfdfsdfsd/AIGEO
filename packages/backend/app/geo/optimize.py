@@ -16,6 +16,7 @@ import difflib
 import json
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from app.geo import constants
 from app.geo.markdown import DEFAULT_BASE_URL, parse_markdown
@@ -37,6 +38,10 @@ _ARTIFACT_SUMMARY = "summary_block"
 _ARTIFACT_ENTITY = "entity_supplement"
 _ARTIFACT_LINKS = "internal_links"
 _ARTIFACT_LLMS = "llms_txt"
+_ARTIFACT_CITE = "cite_sources"
+_ARTIFACT_STATS = "statistics_block"
+_ARTIFACT_QUOTE = "quotation_attribution"
+_ARTIFACT_STRUCTURE = "structure_block"
 
 _RULE_ARTIFACTS = {
     "daf": _ARTIFACT_DAF,
@@ -45,8 +50,22 @@ _RULE_ARTIFACTS = {
     "json_ld": _ARTIFACT_JSON_LD,
 }
 _METHOD_ARTIFACTS = {
+    "cite_sources": _ARTIFACT_CITE,
+    "quotation_addition": _ARTIFACT_QUOTE,
+    "statistics_addition": _ARTIFACT_STATS,
     "easy_to_understand": _ARTIFACT_LIST,
 }
+
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\((https?://[^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"(?<!\()(https?://[^\s)\]>」』\"']+)")
+_QUOTE_TEXT_RE = re.compile(r"[“「]([^”」]{6,120})[”」]")
+_NUMBER_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:%|％|万|亿|倍|个|条|篇|家|人|次|年|月|天|小时|分钟|元|美元|GB|MB|ms|秒)"
+)
+_ATTRIBUTION_MARKERS = ("表示", "指出", "认为", "称", "强调", "写道", "提到", "说道")
+_CITATION_HEADINGS = ("参考来源", "参考资料", "参考文献", "来源", "引用")
+_STATS_HEADINGS = ("关键数据", "统计数据", "数据摘录")
+_STRUCTURE_HEADING = "内容要点"
 
 
 @dataclass(frozen=True)
@@ -417,6 +436,131 @@ def _internal_links(page) -> str:
     return "\n".join(f"- [{item.text}](#{item.text})" for item in headings[:6])
 
 
+def _hash2_headings(body: list[str]) -> list[str]:
+    return [
+        match.group(2)
+        for line in body
+        if (match := _HEADING_LINE_RE.match(line)) and len(match.group(1)) == 2
+    ]
+
+
+def _has_heading(body: list[str], keywords: tuple[str, ...]) -> bool:
+    return any(any(word in title for word in keywords) for title in _hash2_headings(body))
+
+
+def _content_only(text: str) -> str:
+    """去掉 front matter、JSON-LD 脚本与代码块，避免把结构化数据当外链来源。"""
+    cleaned = re.sub(r"\A---\s*\n.*?\n---\s*\n", "", text, count=1, flags=re.DOTALL)
+    cleaned = re.sub(
+        r"<script[^>]*type=[\"']application/ld\+json[\"'][^>]*>.*?</script>",
+        "",
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    return re.sub(r"```.*?```", "", cleaned, flags=re.DOTALL)
+
+
+def _external_links(text: str, base_url: str) -> list[str]:
+    """抽取原文已有外链；只重组，不新增来源。"""
+    base_host = urlsplit(base_url).netloc.lower()
+    cleaned = _content_only(text)
+    found: list[str] = []
+    seen: set[str] = set()
+    for pattern in (_MD_LINK_RE, _BARE_URL_RE):
+        for match in pattern.finditer(cleaned):
+            url = match.group(1) if match.lastindex else match.group(0)
+            url = url.rstrip(".,;，。；、")
+            host = urlsplit(url).netloc.lower()
+            if not host or host == base_host or url in seen:
+                continue
+            seen.add(url)
+            found.append(url)
+    return found
+
+
+def _citation_block(links: list[str]) -> str:
+    lines = ["## 参考来源", ""]
+    lines.extend(f"- [来源 {index}]({url})" for index, url in enumerate(links, 1))
+    return "\n".join(lines) + "\n"
+
+
+def _statistics_block(text: str) -> tuple[str, list[str]]:
+    """从原文摘录含数字的句子；不改数值、不补新数据。"""
+    selected: list[str] = []
+    seen: set[str] = set()
+    for _, _, sentence in sentence_spans(text):
+        cleaned = normalize_whitespace(sentence).strip()
+        if not cleaned or cleaned in seen or not _NUMBER_RE.search(cleaned):
+            continue
+        if len(cleaned) > 180:
+            cleaned = cleaned[:180].rstrip()
+        seen.add(cleaned)
+        selected.append(cleaned)
+        if len(selected) >= 5:
+            break
+    if not selected:
+        return "", []
+    lines = ["## 关键数据（原文统计摘录）", ""]
+    lines.extend(f"- {sentence}" for sentence in selected)
+    return "\n".join(lines) + "\n", selected
+
+
+def _quotation_block(text: str) -> tuple[str, list[str]]:
+    """给原文已有引语补“原文写道”归属标记，不虚构说话人。"""
+    matches = list(_QUOTE_TEXT_RE.finditer(text))
+    if not matches:
+        return text, []
+    changed: list[str] = []
+    rewritten = text
+    for match in reversed(matches):
+        prefix = text[max(0, match.start() - 40) : match.start()]
+        if any(marker in prefix for marker in _ATTRIBUTION_MARKERS):
+            continue
+        rewritten = (
+            rewritten[: match.start()] + "原文写道：" + rewritten[match.start() :]
+        )
+        changed.append(match.group(0))
+    return rewritten, list(reversed(changed))
+
+
+def _structure_block(text: str) -> tuple[str, list[str]]:
+    """差页面补结构：把原文段落/句子/并列分句抽成「内容要点」列表。"""
+    lines = text.splitlines()
+    items: list[str] = []
+    seen: set[str] = set()
+
+    def add(candidate: str) -> None:
+        cleaned = normalize_whitespace(candidate).strip(" -#>")
+        if len(cleaned) < 6 or cleaned in seen:
+            return
+        seen.add(cleaned)
+        items.append(cleaned[:90].strip())
+
+    for start, end in _paragraph_blocks(lines):
+        joined = normalize_whitespace(" ".join(lines[start:end]))
+        if len(joined) < constants.DAF_MIN_CHARS:
+            continue
+        spans = sentence_spans(joined)
+        add(spans[0][2] if spans else joined)
+        if len(items) >= 5:
+            break
+
+    if len(items) < 3:
+        # 段落不足时退到句子与并列分句，仍只重排原文，不新增事实。
+        for pattern in (r"[。；;]", r"[，,]"):
+            for piece in re.split(pattern, text):
+                add(piece)
+                if len(items) >= 5:
+                    break
+            if len(items) >= 3:
+                break
+
+    if len(items) < 3:
+        return "", []
+    block = "\n".join([f"## {_STRUCTURE_HEADING}", "", *[f"- {item}" for item in items]])
+    return block + "\n", items
+
+
 def _build_suggestions(
     bundle: ScoreBundle,
     applied_kinds: set[str],
@@ -561,6 +705,19 @@ def optimize_markdown(
                     )
                 )
 
+    page_before = parse_markdown(
+        original, base_url=base_url, default_title=default_title
+    )
+
+    # 差页面先补结构：无 H2 时把原文段落/分句抽成「内容要点」，不改写事实。
+    structure_block: str | None = None
+    if before.programmatic_score < 50 and len(
+        [item for item in page_before.headings if item.level == 2]
+    ) < 2:
+        candidate, _ = _structure_block(_content_only("\n".join(body)))
+        if candidate:
+            structure_block = candidate
+
     faq = _faq_items(body)
     faq_rule = next((item for item in before.breakdown if item.rule_id == "faq"), None)
     if len(faq) >= constants.FAQ_MIN_ITEMS and (faq_rule is None or not faq_rule.passed):
@@ -576,9 +733,74 @@ def optimize_markdown(
             )
         )
 
-    page_before = parse_markdown(
-        original, base_url=base_url, default_title=default_title
-    )
+    if structure_block:
+        body = [*body, "", *structure_block.rstrip("\n").splitlines()]
+        applied_kinds.add(_ARTIFACT_STRUCTURE)
+        artifacts.append(
+            Artifact(
+                kind=_ARTIFACT_STRUCTURE,
+                content=structure_block,
+                applied=True,
+                note="差页面结构补强：抽取原文段落/分句形成「内容要点」列表",
+            )
+        )
+
+    methods = {item.method_id: item for item in before.methods.methods}
+
+    cite_method = methods.get("cite_sources")
+    if (
+        cite_method is not None
+        and cite_method.status != "present"
+        and not _has_heading(body, _CITATION_HEADINGS)
+    ):
+        links = _external_links(original, base_url)
+        if links:
+            block = _citation_block(links)
+            body = [*body, "", *block.rstrip("\n").splitlines()]
+            applied_kinds.add(_ARTIFACT_CITE)
+            artifacts.append(
+                Artifact(
+                    kind=_ARTIFACT_CITE,
+                    content=block,
+                    applied=True,
+                    note=f"只重组原文已有 {len(links)} 个外链为参考来源，不新增来源",
+                )
+            )
+
+    quote_method = methods.get("quotation_addition")
+    if quote_method is not None and quote_method.status != "present":
+        attributed, changed = _quotation_block("\n".join(body))
+        if changed:
+            body = attributed.splitlines()
+            applied_kinds.add(_ARTIFACT_QUOTE)
+            artifacts.append(
+                Artifact(
+                    kind=_ARTIFACT_QUOTE,
+                    content="\n".join(changed),
+                    applied=True,
+                    note=f"给原文已有 {len(changed)} 条引语补「原文写道」归属标记，不虚构说话人",
+                )
+            )
+
+    stats_method = methods.get("statistics_addition")
+    if (
+        stats_method is not None
+        and stats_method.status != "present"
+        and not _has_heading(body, _STATS_HEADINGS)
+    ):
+        block, selected = _statistics_block(_content_only("\n".join(body)))
+        if block:
+            body = [*body, "", *block.rstrip("\n").splitlines()]
+            applied_kinds.add(_ARTIFACT_STATS)
+            artifacts.append(
+                Artifact(
+                    kind=_ARTIFACT_STATS,
+                    content=block,
+                    applied=True,
+                    note=f"摘录原文已有 {len(selected)} 条数字表述，不改数值",
+                )
+            )
+
     has_json_ld = bool(page_before.json_ld_types)
     has_content = bool(original.strip() or page_before.title or page_before.description)
     if not has_json_ld and has_content:

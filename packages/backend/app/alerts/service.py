@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.alerts.models import Alert
+from app.config import Settings, get_settings
 from app.core.redaction import redact_text, redact_value
 
 
@@ -28,8 +29,9 @@ def create_alert(
     entity_id: str,
     data: dict[str, Any] | None = None,
     created_at: datetime | None = None,
+    settings: Settings | None = None,
 ) -> Alert:
-    """写入告警。
+    """写入告警，并自动入队到全部启用的外发渠道。
 
     告警会被持久化并展示给用户，因此标题/正文/实体 ID/结构化数据统一脱敏，
     避免把带 token、sig 等查询参数的 URL 原样写进库或接口响应。
@@ -47,6 +49,12 @@ def create_alert(
     )
     session.add(alert)
     session.flush()
+    # 局部导入：delivery_service 依赖本模块的 new_id，避免循环导入。
+    from app.alerts import delivery_service
+
+    delivery_service.enqueue_for_alert(
+        session, alert, settings or get_settings(), now=datetime.now(UTC)
+    )
     return alert
 
 

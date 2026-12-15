@@ -188,6 +188,16 @@ class Settings(BaseSettings):
     geo_qwen_web_base_url: str = ""
     geo_qwen_web_model: str = ""
 
+    # 告警外发：目标白名单（逗号分隔）用于本地联调；默认拦截私网/回环/元数据地址。
+    alert_delivery_target_allowlist: str = ""
+    alert_delivery_timeout_seconds: float = Field(default=10.0, gt=0)
+    alert_delivery_max_attempts: int = Field(default=3, ge=1, le=10)
+    alert_delivery_retry_base_seconds: float = Field(default=2.0, gt=0)
+    alert_delivery_retry_max_seconds: float = Field(default=60.0, gt=0)
+    alert_delivery_dedup_seconds: int = Field(default=300, ge=1)
+    alert_delivery_claim_seconds: float = Field(default=60.0, ge=1)
+    alert_signature_tolerance_seconds: int = Field(default=300, ge=1)
+
     log_level: str = "INFO"
 
     @field_validator("geo_url_seal_key")
@@ -221,6 +231,15 @@ class Settings(BaseSettings):
     def api_token_list(self) -> list[str]:
         """支持逗号分隔多个 Token，便于轮换。"""
         return [item.strip() for item in self.api_token.split(",") if item.strip()]
+
+    @property
+    def alert_delivery_allow_hosts(self) -> set[str]:
+        """外发目标白名单：精确匹配主机名或 IP，用于本地联调与受控内网。"""
+        return {
+            item.strip().strip("[]").lower()
+            for item in self.alert_delivery_target_allowlist.split(",")
+            if item.strip()
+        }
 
     @property
     def is_sqlite(self) -> bool:
