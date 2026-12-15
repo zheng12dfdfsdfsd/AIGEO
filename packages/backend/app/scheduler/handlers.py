@@ -1,12 +1,22 @@
-"""内置定时任务处理器：收录复检与问题集定时监测。"""
+"""内置定时任务处理器：收录复检、问题集定时监测与静态产物再生成。"""
 
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
+from sqlalchemy import func, select
+
 from app.alerts.policy import thresholds_from_settings
+from app.artifacts.models import StaticArtifact
+from app.artifacts.service import (
+    StaticGenerationConflict,
+    create_artifact,
+    run_generation,
+)
 from app.config import get_settings
+from app.core.redaction import redact_text
 from app.core.url_seal import UrlSealError, is_redacted_url, open_sealed_url
 from app.db.session import session_scope
 from app.indexing import checks as check_service
@@ -23,6 +33,9 @@ from app.scheduler.outcome import (
     TaskOutcome,
 )
 from app.scheduler.store import TaskSpec
+from app.sites.models import Site, SitePage
+
+logger = logging.getLogger(__name__)
 
 _CHECK_STATUS_TO_TASK = {
     "ok": STATUS_SUCCEEDED,
@@ -240,8 +253,111 @@ class MeasurementMonitorHandler:
         )
 
 
+class StaticGenerationHandler:
+    """按周期为站点重新生成静态产物包，执行结果与错误全部落执行历史。"""
+
+    async def execute(self, spec: TaskSpec) -> TaskOutcome:
+        site_id = str(spec.target.get("site_id") or "").strip()
+        if not site_id:
+            return TaskOutcome(
+                status=STATUS_FAILED,
+                error_code="VALIDATION_ERROR",
+                error_message="静态产物再生成任务缺少 site_id",
+            )
+        settings = get_settings()
+        with session_scope() as session:
+            site = session.get(Site, site_id)
+            if site is None:
+                return TaskOutcome(
+                    status=STATUS_FAILED,
+                    detail={"site_id": site_id},
+                    error_code="SITE_NOT_FOUND",
+                    error_message=f"站点不存在：{site_id}",
+                )
+            page_count = int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(SitePage)
+                    .where(
+                        SitePage.site_id == site.id,
+                        SitePage.status.in_(("ok", "issue")),
+                    )
+                )
+                or 0
+            )
+            if page_count == 0:
+                return TaskOutcome(
+                    status=STATUS_SKIPPED,
+                    detail={
+                        "site_id": site_id,
+                        "reason": "站点没有已抓取页面，跳过本次产物生成",
+                    },
+                )
+            try:
+                artifact = create_artifact(session, site)
+            except StaticGenerationConflict as exc:
+                return TaskOutcome(
+                    status=STATUS_SKIPPED,
+                    detail={"site_id": site_id, "reason": str(exc)},
+                )
+            artifact_id = artifact.id
+
+        try:
+            await run_generation(artifact_id, settings)
+        except Exception:
+            logger.exception("静态产物生成异常：artifact=%s", artifact_id)
+            self._mark_failed(artifact_id, "STATIC_GENERATION_FAILED", "产物生成执行异常")
+            return TaskOutcome(
+                status=STATUS_FAILED,
+                detail={"site_id": site_id, "artifact_id": artifact_id},
+                error_code="STATIC_GENERATION_FAILED",
+                error_message="产物生成执行异常，已标记失败，可重新发起",
+            )
+
+        with session_scope() as session:
+            artifact = session.get(StaticArtifact, artifact_id)
+            if artifact is None:
+                return TaskOutcome(
+                    status=STATUS_FAILED,
+                    detail={"site_id": site_id},
+                    error_code="STATIC_GENERATION_FAILED",
+                    error_message="产物记录在执行过程中丢失",
+                )
+            detail = {
+                "site_id": site_id,
+                "artifact_id": artifact.id,
+                "version": artifact.version,
+                "status": artifact.status,
+                "file_count": artifact.file_count,
+                "total_bytes": artifact.total_bytes,
+                "source_page_count": artifact.source_page_count,
+                "diff_summary": artifact.diff_summary,
+                "label": spec.target.get("label"),
+            }
+            if artifact.status == "ready":
+                return TaskOutcome(status=STATUS_SUCCEEDED, detail=detail)
+            return TaskOutcome(
+                status=STATUS_FAILED,
+                detail=detail,
+                error_code=artifact.error_code or "STATIC_GENERATION_FAILED",
+                error_message=redact_text(artifact.error_message or "产物生成失败"),
+            )
+
+    @staticmethod
+    def _mark_failed(artifact_id: str, code: str, message: str) -> None:
+        """生成过程抛出未捕获异常时，仍让产物记录显式失败而不是停在 queued。"""
+        with session_scope() as session:
+            artifact = session.get(StaticArtifact, artifact_id)
+            if artifact is None or artifact.status == "ready":
+                return
+            artifact.status = "failed"
+            artifact.error_code = code
+            artifact.error_message = message
+
+
 def build_handlers() -> dict:
     return {
         "indexing_recheck": IndexingRecheckHandler(),
         "measurement_monitor": MeasurementMonitorHandler(),
+        "static_generation": StaticGenerationHandler(),
     }
