@@ -28,6 +28,8 @@ x-backend-env: &backend-env
   # 可执行地址加密密钥：带签名参数的 URL 必须加密落库，API 与 Worker 必须一致。
   # 未设置时 compose 直接失败，避免三服务反复重启。
   GEO_URL_SEAL_KEY: ${GEO_URL_SEAL_KEY:?GEO_URL_SEAL_KEY 必须设置，生成命令：python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"}
+  # 静态产物包目录：按 站点/版本 落盘，api 与 worker 共用持久化卷
+  ARTIFACTS_DIR: ${ARTIFACTS_DIR:-/app/data/artifacts}
   GEO_PLATFORM: ${GEO_PLATFORM:-local}
   GEO_PLATFORM_TIMEOUT_SECONDS: ${GEO_PLATFORM_TIMEOUT_SECONDS:-30}
   GEO_PLATFORM_MAX_TOKENS: ${GEO_PLATFORM_MAX_TOKENS:-900}
@@ -53,7 +55,6 @@ x-backend-env: &backend-env
   WORKER_JOB_LEASE_SECONDS: ${WORKER_JOB_LEASE_SECONDS:-120}
   WORKER_RECOVER_INTERVAL_SECONDS: ${WORKER_RECOVER_INTERVAL_SECONDS:-30}
   SCHEDULER_BATCH_SIZE: ${SCHEDULER_BATCH_SIZE:-10}
-  STATIC_ARTIFACTS_DIR: ${STATIC_ARTIFACTS_DIR:-./data/artifacts}
   PUBLISH_ALLOWED_DIR: ${PUBLISH_ALLOWED_DIR:-./data/published}
   PUBLISH_WEBHOOK_TIMEOUT_SECONDS: ${PUBLISH_WEBHOOK_TIMEOUT_SECONDS:-10}
   PUBLISH_CLAIM_STALE_SECONDS: ${PUBLISH_CLAIM_STALE_SECONDS:-600}

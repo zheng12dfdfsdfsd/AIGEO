@@ -22,6 +22,7 @@ os.environ["WORKER_HEARTBEAT_STALE_SECONDS"] = "30"
 # 测试环境默认关闭鉴权与限流；需要验证时用独立 Settings 构建应用
 os.environ["AUTH_ENABLED"] = "false"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["ARTIFACTS_DIR"] = f"{_TMP_DIR}/artifacts"
 # 固定测试密钥（Fernet base64url 32 字节），仅用于本地测试，不是真实凭据。
 URL_SEAL_KEY = "W-0AVBqgY9zVUd18DMlb701H5MVKbiHZ0fk2tTMtkoY="
 os.environ["GEO_URL_SEAL_KEY"] = URL_SEAL_KEY
@@ -76,13 +77,81 @@ SITEMAP_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </urlset>
 """
 
+DEEP_PAGE_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><head><title>深层页面</title>
+<meta name="description" content="用于验证 sitemap 递归发现与广度优先。"></head>
+<body><main><article><h1>深层页面</h1>
+<p>该页面来自 sitemapindex 的第二层 sitemap，并指向下一层页面。</p>
+<ul>
+  <li><a href="/deep/child">深层子页</a></li>
+  <li><a href="/binary">二进制文件</a></li>
+  <li><a href="https://elsewhere.example/x">外域链接</a></li>
+</ul>
+</article></main></body></html>"""
+
+DEEP_CHILD_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><head><title>深层子页</title></head>
+<body><main><article><h1>深层子页</h1>
+<p>用于验证 max_depth 与链接广度优先。</p></article></main></body></html>"""
+
+
+def _sitemap_index(origin: str) -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>{origin}/sitemaps/part-1.xml</loc></sitemap>
+  <sitemap><loc>{origin}/sitemaps/part-2.xml</loc></sitemap>
+  <sitemap><loc>https://elsewhere.example/offsite.xml</loc></sitemap>
+</sitemapindex>"""
+
+
+def _sitemap_part(origin: str, entries: list[tuple[str, str]]) -> str:
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for path, lastmod in entries:
+        lines.append(
+            f"  <url><loc>{origin}{path}</loc><lastmod>{lastmod}</lastmod></url>"
+        )
+    lines.append("</urlset>")
+    return "\n".join(lines)
+
 
 class _Handler(BaseHTTPRequestHandler):
+    def _origin(self) -> str:
+        return f"http://{self.headers.get('Host') or '127.0.0.1'}"
+
     def do_GET(self) -> None:  # noqa: N802
+        origin = self._origin()
         if self.path == "/robots.txt":
             self._send(
                 "text/plain; charset=utf-8",
-                "User-agent: *\nAllow: /\nDisallow: /blocked\n",
+                "User-agent: *\nAllow: /\nDisallow: /blocked\n"
+                f"Sitemap: {origin}/sitemap-index.xml\n",
+            )
+        elif self.path == "/sitemap-index.xml":
+            self._send("application/xml; charset=utf-8", _sitemap_index(origin))
+        elif self.path == "/sitemaps/part-1.xml":
+            self._send(
+                "application/xml; charset=utf-8",
+                _sitemap_part(
+                    origin,
+                    [
+                        ("/article", "2026-01-02T00:00:00Z"),
+                        ("/thin", "2026-01-03T00:00:00Z"),
+                    ],
+                ),
+            )
+        elif self.path == "/sitemaps/part-2.xml":
+            self._send(
+                "application/xml; charset=utf-8",
+                _sitemap_part(
+                    origin,
+                    [
+                        ("/deep/page", "2026-01-04T00:00:00Z"),
+                        ("/blocked", "2026-01-05T00:00:00Z"),
+                    ],
+                ),
             )
         elif self.path == "/":
             self._send("text/html; charset=utf-8", SITE_HOME_HTML)
@@ -91,9 +160,18 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/sitemap.xml":
             self._send("application/xml; charset=utf-8", SITEMAP_XML)
         elif self.path == "/article":
-            self._send("text/html; charset=utf-8", ARTICLE_HTML)
+            self._send(
+                "text/html; charset=utf-8",
+                ARTICLE_HTML,
+                etag='"article-v1"',
+                last_modified="Wed, 01 Jan 2026 00:00:00 GMT",
+            )
         elif self.path == "/thin":
             self._send("text/html; charset=utf-8", THIN_HTML)
+        elif self.path == "/deep/page":
+            self._send("text/html; charset=utf-8", DEEP_PAGE_HTML)
+        elif self.path == "/deep/child":
+            self._send("text/html; charset=utf-8", DEEP_CHILD_HTML)
         elif self.path == "/blocked":
             self._send("text/html; charset=utf-8", ARTICLE_HTML)
         elif self.path == "/binary":
@@ -126,11 +204,36 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def _send(self, content_type: str, body: str) -> None:
+    def _send(
+        self,
+        content_type: str,
+        body: str,
+        *,
+        etag: str | None = None,
+        last_modified: str | None = None,
+    ) -> None:
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        if (
+            not etag
+            and last_modified
+            and self.headers.get("If-Modified-Since") == last_modified
+        ):
+            self.send_response(304)
+            self.send_header("Last-Modified", last_modified)
+            self.end_headers()
+            return
         payload = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        if etag:
+            self.send_header("ETag", etag)
+        if last_modified:
+            self.send_header("Last-Modified", last_modified)
         self.end_headers()
         try:
             self.wfile.write(payload)

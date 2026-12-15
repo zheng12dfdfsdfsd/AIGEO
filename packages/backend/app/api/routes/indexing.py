@@ -1,11 +1,18 @@
-"""收录文件生成、校验、JSON-LD、sitemap 爬取与复检历史接口。"""
+"""收录文件生成、校验、JSON-LD、sitemap 爬取、复检历史与打包下载接口。"""
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
 from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from app.alerts.policy import thresholds_from_settings
 from app.api.errors import ApiError
+from app.artifacts.archive import new_temp_zip, sha256_bytes, write_zip
 from app.config import get_settings
 from app.core.audit_service import as_utc
 from app.core.redaction import display_url, redact_url
@@ -186,6 +193,84 @@ async def crawl_sitemap(payload: SitemapCrawlRequest) -> SitemapCrawlResponse:
         artifact=data["artifact"],
         stats=data["stats"],
     )
+
+
+@router.get(
+    "/artifacts/download",
+    summary="一次打包下载 llms.txt / sitemap.xml / robots.txt（zip + manifest）",
+)
+def download_indexing_artifacts(
+    site_url: str = Query(min_length=1, max_length=2048),
+    files: str = Query(default="llms,sitemap,robots"),
+) -> FileResponse:
+    try:
+        site = normalize_url(site_url)
+    except InvalidUrlError as exc:
+        raise ApiError(422, exc.code, exc.message) from exc
+
+    selected = _select_artifact_kinds(files)
+    safe_url = display_url(site.url)
+    origin = site_origin(site.url)
+    builders = {
+        "llms": (
+            "llms.txt",
+            lambda: build_llms_txt(
+                site.host,
+                f"{site.host} 站点收录文件（由 AIGEO 生成）。",
+                [PageLink(url=safe_url, title=site.host, description="")],
+            ),
+        ),
+        "sitemap": ("sitemap.xml", lambda: build_sitemap_xml([safe_url])),
+        "robots": ("robots.txt", lambda: build_robots_txt(origin, [])),
+    }
+
+    entries: list[dict] = []
+    sources: list[tuple[str, bytes, str]] = []
+    for kind in selected:
+        filename, build = builders[kind]
+        content = build()
+        payload = content.encode("utf-8")
+        digest = sha256_bytes(payload)
+        entries.append(
+            {"filename": filename, "content": content, "sha256": digest}
+        )
+        sources.append((filename, payload, digest))
+
+    manifest = {
+        "site_url": safe_url,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "files": entries,
+    }
+    manifest_bytes = (
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    sources.append(("manifest.json", manifest_bytes, sha256_bytes(manifest_bytes)))
+
+    settings = get_settings()
+    temp = new_temp_zip(Path(settings.artifacts_dir).resolve() / "tmp")
+    bundle = write_zip(temp, sources)
+    return FileResponse(
+        bundle.path,
+        media_type="application/zip",
+        filename="indexing-artifacts.zip",
+        headers={"X-Artifact-Sha256": bundle.sha256},
+        background=BackgroundTask(bundle.path.unlink, missing_ok=True),
+    )
+
+
+def _select_artifact_kinds(raw: str) -> list[str]:
+    names = [item.strip().lower() for item in (raw or "").split(",") if item.strip()]
+    if not names:
+        return ["llms", "sitemap", "robots"]
+    allowed = {"llms", "sitemap", "robots"}
+    unknown = [item for item in names if item not in allowed]
+    if unknown:
+        raise ApiError(
+            422,
+            "VALIDATION_ERROR",
+            "不支持的收录文件类型：" + ", ".join(sorted(set(unknown))),
+        )
+    return list(dict.fromkeys(names))
 
 
 @router.post(

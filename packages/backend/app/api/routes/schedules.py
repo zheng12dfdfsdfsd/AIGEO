@@ -169,7 +169,7 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
         }
         target_sealed = _seal_target(executable, seal_key) if seal_required else None
     elif payload.kind == "static_generation":
-        # 静态产物再生成：只落任务定义；生成逻辑在 Worker 侧实现（下一阶段）。
+        # 静态产物再生成：Worker 到点调用同一生成服务，结果写入执行历史。
         if not (payload.site_id or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "静态产物再生成任务必须提供 site_id")
         target = {

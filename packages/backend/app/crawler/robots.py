@@ -61,6 +61,7 @@ class _Ruleset:
     reason: str
     parser: Protego | None = None
     crawl_delay: float | None = None
+    sitemaps: tuple[str, ...] = ()
 
     def decide(self, url: str) -> RobotsDecision:
         if self.parser is None:
@@ -91,22 +92,33 @@ class RobotsPolicy:
     async def check(self, url: str) -> RobotsDecision:
         if not self._settings.crawler_respect_robots:
             return RobotsDecision(True, "disabled", "", "robots 检查已在配置中关闭")
+        ruleset = await self._get_ruleset(url)
+        return ruleset.decide(url)
 
+    async def sitemaps(self, url: str) -> tuple[str, ...]:
+        """robots.txt 中声明的 Sitemap 地址（已解析为绝对地址）。
+
+        Sitemap 是发现声明而非抓取许可，因此即使关闭 robots 判定也照常读取。
+        """
+        ruleset = await self._get_ruleset(url)
+        return ruleset.sitemaps
+
+    async def _get_ruleset(self, url: str) -> _Ruleset:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         cached = self._cache.get(origin)
         if cached and cached.expires_at > time.monotonic():
-            return cached.decide(url)
+            return cached
 
         async with self._guard:
             lock = self._locks.setdefault(origin, asyncio.Lock())
         async with lock:
             cached = self._cache.get(origin)
             if cached and cached.expires_at > time.monotonic():
-                return cached.decide(url)
+                return cached
             ruleset = await self._load_ruleset(origin)
             self._cache[origin] = ruleset
-            return ruleset.decide(url)
+            return ruleset
 
     def _ruleset(
         self,
@@ -116,6 +128,7 @@ class RobotsPolicy:
         *,
         parser: Protego | None = None,
         crawl_delay: float | None = None,
+        sitemaps: tuple[str, ...] = (),
     ) -> _Ruleset:
         return _Ruleset(
             expires_at=time.monotonic() + _CACHE_TTL_SECONDS,
@@ -124,6 +137,7 @@ class RobotsPolicy:
             reason=reason,
             parser=parser,
             crawl_delay=crawl_delay,
+            sitemaps=sitemaps,
         )
 
     async def _load_ruleset(self, origin: str) -> _Ruleset:
@@ -193,12 +207,20 @@ class RobotsPolicy:
 
         parser = Protego.parse(body)
         delay = parser.crawl_delay(_UA_TOKEN)
+        sitemaps = tuple(
+            dict.fromkeys(
+                urljoin(robots_url, str(item).strip())
+                for item in parser.sitemaps
+                if str(item).strip()
+            )
+        )
         return self._ruleset(
             robots_url,
             "allowed",
             "robots.txt 允许抓取",
             parser=parser,
             crawl_delay=float(delay) if delay else None,
+            sitemaps=sitemaps,
         )
 
     def _on_unavailable(self, robots_url: str, reason: str) -> _Ruleset:

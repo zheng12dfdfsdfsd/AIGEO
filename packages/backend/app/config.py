@@ -76,8 +76,6 @@ class Settings(BaseSettings):
 
     # 改写发布：文件导出只允许写入白名单目录；webhook 有独立超时。
     publish_allowed_dir: str = "./data/published"
-    # 静态产物目录（llms.txt、sitemap、JSON-LD 等生成物的落盘根目录）。
-    static_artifacts_dir: str = "./data/artifacts"
     publish_webhook_timeout_seconds: float = Field(default=10.0, gt=0)
     # 发布条件更新的超时回收：进程崩溃后占位超过该时长自动释放。
     publish_claim_stale_seconds: int = Field(default=600, gt=0)
@@ -95,6 +93,11 @@ class Settings(BaseSettings):
 
     # 站点级爬取：running 超过该时长未更新视为 Worker 崩溃，标记失败释放并发名额。
     site_crawl_stale_seconds: int = Field(default=3600, gt=0)
+    # 每处理多少个 URL 落一次断点游标（含 frontier / 已访问集合摘要）。
+    site_crawl_cursor_persist_every: int = Field(default=20, ge=1, le=1000)
+
+    # 静态产物包落盘目录：按 站点/版本 分子目录，下载时按 manifest 逐文件校验。
+    artifacts_dir: str = "./data/artifacts"
 
     # 密钥轮换 running 占位超过该时长视为进程崩溃，可被下一次轮换回收。
     seal_rotation_stale_seconds: int = Field(default=600, gt=0)

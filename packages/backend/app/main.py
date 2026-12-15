@@ -24,6 +24,7 @@ from app.api.routes import (
     system,
 )
 from app.api.security import ApiSecurityMiddleware
+from app.artifacts import router as artifacts_router
 from app.config import Settings, get_settings
 from app.core.logging_setup import configure_logging
 from app.db.session import init_db
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(schedules.router, prefix=settings.api_prefix)
     app.include_router(alerts_router.router, prefix=settings.api_prefix)
     app.include_router(sites.router, prefix=settings.api_prefix)
+    app.include_router(artifacts_router.router, prefix=settings.api_prefix)
     app.include_router(rewrites.router, prefix=settings.api_prefix)
     app.include_router(admin.router, prefix=settings.api_prefix)
     # 1.6.0 契约占位：仅注册 operation，统一返回 501，见模块内说明。

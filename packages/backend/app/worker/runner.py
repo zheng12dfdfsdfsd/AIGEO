@@ -81,7 +81,9 @@ async def _consumer(
 
 async def _crawl_consumer(settings: Settings, stop: asyncio.Event) -> None:
     """站点级多页爬取消费者：与诊断任务共享 Worker 进程，独立抢占。"""
-    runner = SiteCrawlRunner(settings)
+    runner = SiteCrawlRunner(
+        settings, cursor_persist_every=settings.site_crawl_cursor_persist_every
+    )
     while not stop.is_set():
         try:
             with session_scope() as session:
