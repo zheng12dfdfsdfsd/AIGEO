@@ -3,7 +3,7 @@ VENV := .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 
-.PHONY: help install dev api worker frontend test lint contract frontend-build migrate up down logs clean
+.PHONY: help install dev api worker frontend test lint contract frontend-build migrate up down logs clean e2e e2e-install
 
 help:
 	@echo "AIGEO 常用命令："
@@ -14,6 +14,8 @@ help:
 	@echo "  make contract        校验 contracts/openapi.yaml"
 	@echo "  make migrate         迁移数据库到最新结构(Alembic)"
 	@echo "  make frontend-build  前端类型检查与生产构建"
+	@echo "  make e2e-install     安装 Playwright 与 Chromium"
+	@echo "  make e2e             起 API+Worker+前端+样本站跑端到端测试"
 	@echo "  make up              docker compose 一键起全栈(前端 8080)"
 	@echo "  make down            停止并移除容器"
 
@@ -49,6 +51,13 @@ migrate:
 
 frontend-build:
 	npm --prefix packages/frontend run build
+
+e2e-install:
+	npm install
+	npx playwright install chromium
+
+e2e:
+	npm run e2e
 
 up:
 	docker compose up --build -d
