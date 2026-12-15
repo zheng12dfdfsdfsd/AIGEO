@@ -18,11 +18,13 @@ import type {
   RewriteDetail,
   RewriteExportFormat,
   RewriteExportResponse,
+  RewriteCreateRequest,
   RewriteListResponse,
   RewritePublishRequest,
   RewritePublishResult,
   RewriteStatus,
   RewriteSummary,
+  SiteCreateRequest,
   SiteCrawlRequest,
   SiteCrawlSummary,
   SiteDetail,
@@ -35,6 +37,7 @@ import type {
   UrlSealRotateResponse,
 } from "../types";
 import { ApiError } from "./client";
+import { REWRITE_METHODS } from "../utils";
 
 const API_PREFIX = "/api/v1";
 
@@ -272,6 +275,32 @@ function siteList(params: URLSearchParams): SiteListResponse {
   };
 }
 
+function createSiteMock(body: SiteCreateRequest): SiteSummary {
+  const domain = (body.domain || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    .split("?")[0]
+    .toLowerCase();
+  if (!domain) {
+    throw new ApiError("VALIDATION_ERROR", "域名不能为空");
+  }
+  if (mockSites.some((site) => site.summary.domain.toLowerCase() === domain)) {
+    throw new ApiError("SITE_DOMAIN_CONFLICT", `域名已存在：${domain}`);
+  }
+  const summary: SiteSummary = {
+    id: uid(),
+    name: (body.name || "").trim(),
+    domain,
+    tags: (body.tags ?? []).filter(Boolean).slice(0, 20),
+    default_question_set_id: body.default_question_set_id ?? null,
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  };
+  mockSites.push({ summary, pages: [] });
+  return copy(summary);
+}
+
 function siteOverview(site: MockSite): SiteOverview {
   advanceCrawl(site);
   const scores = site.pages
@@ -486,6 +515,31 @@ function rewriteSummary(item: RewriteDetail): RewriteSummary {
     created_at: item.created_at,
     updated_at: item.updated_at,
   };
+}
+
+function createRewriteMock(body: RewriteCreateRequest): RewriteDetail {
+  const template = REWRITE_RECORDS[0];
+  const methods =
+    body.methods && body.methods.length > 0 ? [...body.methods] : [...REWRITE_METHODS];
+  const createdAt = nowIso();
+  const detail: RewriteDetail = {
+    ...copy(template),
+    id: uid(),
+    source_type: body.source_type,
+    audit_id: body.audit_id ?? null,
+    page_url: body.page_url ?? template.page_url,
+    site_id: body.site_id ?? null,
+    status: "draft",
+    methods,
+    engine: "extraction",
+    created_at: createdAt,
+    updated_at: createdAt,
+    note: null,
+    reviewed_at: null,
+    published_at: null,
+  };
+  REWRITE_RECORDS.unshift(detail);
+  return copy(detail);
 }
 
 function rewriteOr404(rewriteId: string): RewriteDetail {
@@ -891,6 +945,9 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
   const rewriteDetail = pathname.match(/^\/rewrites\/([^/]+)$/);
   const competitors = pathname.match(/^\/measurement\/question-sets\/([^/]+)\/competitors$/);
 
+  if (pathname === "/sites" && method === "POST") {
+    return createSiteMock(body as unknown as SiteCreateRequest) as T;
+  }
   if (pathname === "/sites" && method === "GET") {
     return siteList(url.searchParams) as T;
   }
@@ -909,6 +966,9 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
       Math.min(500, Number(url.searchParams.get("page_limit") ?? 200)),
     );
     return sitePayload(siteOr404(decodeURIComponent(siteDetail[1])), pageLimit) as T;
+  }
+  if (pathname === "/rewrites" && method === "POST") {
+    return createRewriteMock(body as unknown as RewriteCreateRequest) as T;
   }
   if (pathname === "/rewrites" && method === "GET") {
     return listRewrites(url.searchParams) as T;

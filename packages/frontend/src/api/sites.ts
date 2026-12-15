@@ -1,9 +1,11 @@
 import type {
+  SiteCreateRequest,
   SiteCrawlRequest,
   SiteCrawlSummary,
   SiteDetail,
   SiteListResponse,
   SiteOverview,
+  SiteSummary,
 } from "../types";
 import { requestWithMock } from "./client";
 
@@ -25,6 +27,13 @@ export function listSites({ limit = 100, offset = 0, tag }: SiteListQuery = {}):
   search.set("offset", String(offset));
   if (tag) search.set("tag", tag);
   return requestWithMock<SiteListResponse>(`/api/v1/sites?${search.toString()}`);
+}
+
+export function createSite(payload: SiteCreateRequest): Promise<SiteSummary> {
+  return requestWithMock<SiteSummary>("/api/v1/sites", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getSite(siteId: string, pageLimit = 200): Promise<SiteDetail> {

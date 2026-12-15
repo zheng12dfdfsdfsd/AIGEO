@@ -388,6 +388,8 @@ export const REWRITE_METHOD_LABELS: Record<RewriteMethod, string> = {
   keyword_stuffing: "关键词堆砌",
 };
 
+export const REWRITE_METHODS = Object.keys(REWRITE_METHOD_LABELS) as RewriteMethod[];
+
 export const REWRITE_STATUS_LABELS: Record<RewriteStatus, string> = {
   draft: "待审核",
   adopted: "已采纳",

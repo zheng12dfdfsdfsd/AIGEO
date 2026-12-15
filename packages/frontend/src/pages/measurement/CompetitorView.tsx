@@ -1,44 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 
 import { getQuestionSetCompetitors } from "../../api/measurement";
 import { ApiError, toApiError } from "../../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../../components/StateViews";
 import { questionSetViewPath } from "../../router";
-import type {
-  CompetitorMetric,
-  CompetitorsResponse,
-  QuestionSetDetail,
-} from "../../types";
-import { formatDateTime, formatDecimal, formatRatio } from "../../utils";
+import type { CompetitorMetric, CompetitorsResponse, QuestionSetDetail } from "../../types";
+import { formatDateTime, formatRatio } from "../../utils";
 
 interface Props {
   questionSet: QuestionSetDetail;
-}
-
-interface BrandAggregate {
-  mentionedQuestions: number;
-  mentionCount: number;
-  citationCount: number;
-  averageRank: number | null;
-  averageVisibility: number | null;
-}
-
-function aggregate(metrics: CompetitorMetric[]): BrandAggregate {
-  const mentions = metrics.reduce((sum, item) => sum + item.mention_count, 0);
-  const citations = metrics.reduce((sum, item) => sum + item.citation_count, 0);
-  const ranks = metrics.map((item) => item.rank).filter((rank): rank is number => rank !== null);
-  return {
-    mentionedQuestions: metrics.filter((item) => item.mentioned).length,
-    mentionCount: mentions,
-    citationCount: citations,
-    averageRank:
-      ranks.length === 0 ? null : ranks.reduce((sum, rank) => sum + rank, 0) / ranks.length,
-    averageVisibility:
-      metrics.length === 0
-        ? null
-        : metrics.reduce((sum, item) => sum + item.visibility, 0) / metrics.length,
-  };
 }
 
 export function CompetitorView({ questionSet }: Props) {
@@ -68,22 +39,6 @@ export function CompetitorView({ questionSet }: Props) {
   }, [questionSet.id, reloadKey]);
 
   const reload = useCallback(() => setReloadKey((value) => value + 1), []);
-
-  const competitorAggs = useMemo(() => {
-    if (!data) return [];
-    return data.competitors.map((_, index) =>
-      aggregate(
-        data.rows
-          .map((row) => row.competitors[index])
-          .filter((item): item is CompetitorMetric => Boolean(item)),
-      ),
-    );
-  }, [data]);
-
-  const targetAgg = useMemo(
-    () => (data ? aggregate(data.rows.map((row) => row.target)) : null),
-    [data],
-  );
 
   if (loading) {
     return (
@@ -182,6 +137,7 @@ export function CompetitorView({ questionSet }: Props) {
         </div>
         <p className="field-hint">
           可见度按回答中的位置加权计算，范围 0-100%；排名为品牌在回答中的出现次序，未出现记为 —。
+          逐问题数值直接采用服务端结果，别名与品牌重叠时以服务端去重口径为准，本页不做二次汇总。
         </p>
       </section>
 
@@ -229,48 +185,6 @@ export function CompetitorView({ questionSet }: Props) {
                 </tr>
               ))}
             </tbody>
-            {targetAgg ? (
-              <tfoot>
-                <tr className="matrix-agg-row">
-                  <td className="matrix-agg-label">提及问题数</td>
-                  <td className="num">{targetAgg.mentionedQuestions}</td>
-                  {competitorAggs.map((agg, index) => (
-                    <td key={data.competitors[index]} className="num">
-                      {agg.mentionedQuestions}
-                    </td>
-                  ))}
-                </tr>
-                <tr className="matrix-agg-row">
-                  <td className="matrix-agg-label">提及 / 引用次数</td>
-                  <td className="num">
-                    {targetAgg.mentionCount} / {targetAgg.citationCount}
-                  </td>
-                  {competitorAggs.map((agg, index) => (
-                    <td key={data.competitors[index]} className="num">
-                      {agg.mentionCount} / {agg.citationCount}
-                    </td>
-                  ))}
-                </tr>
-                <tr className="matrix-agg-row">
-                  <td className="matrix-agg-label">平均排名</td>
-                  <td className="num">{formatDecimal(targetAgg.averageRank, 2)}</td>
-                  {competitorAggs.map((agg, index) => (
-                    <td key={data.competitors[index]} className="num">
-                      {formatDecimal(agg.averageRank, 2)}
-                    </td>
-                  ))}
-                </tr>
-                <tr className="matrix-agg-row">
-                  <td className="matrix-agg-label">平均可见度</td>
-                  <td className="num">{formatRatio(targetAgg.averageVisibility, 1)}</td>
-                  {competitorAggs.map((agg, index) => (
-                    <td key={data.competitors[index]} className="num">
-                      {formatRatio(agg.averageVisibility, 1)}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
-            ) : null}
           </table>
         </div>
       </section>

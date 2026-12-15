@@ -1,4 +1,5 @@
 import type {
+  RewriteCreateRequest,
   RewriteDetail,
   RewriteExportFormat,
   RewriteExportResponse,
@@ -38,6 +39,13 @@ export function listRewrites({
   if (auditId) search.set("audit_id", auditId);
   if (siteId) search.set("site_id", siteId);
   return requestWithMock<RewriteListResponse>(`/api/v1/rewrites?${search.toString()}`);
+}
+
+export function createRewrite(payload: RewriteCreateRequest): Promise<RewriteDetail> {
+  return requestWithMock<RewriteDetail>("/api/v1/rewrites", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getRewrite(rewriteId: string): Promise<RewriteDetail> {

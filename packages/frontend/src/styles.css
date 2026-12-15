@@ -1808,6 +1808,56 @@ select {
   color: var(--text-secondary);
 }
 
+.field-error {
+  font-size: 11px;
+  color: var(--bad-text);
+}
+
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.form-option-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.method-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.method-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.method-option input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+
+.method-option span {
+  overflow-wrap: anywhere;
+}
+
 .field input,
 .field select {
   width: 100%;
@@ -2945,6 +2995,10 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .method-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .field-wide {
     grid-column: auto;
   }
@@ -3047,6 +3101,10 @@ select {
   }
 
   .stat-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .method-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

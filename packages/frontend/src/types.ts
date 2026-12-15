@@ -670,6 +670,14 @@ export interface SiteListResponse {
   total: number;
 }
 
+export interface SiteCreateRequest {
+  name: string;
+  domain: string;
+  tags?: string[];
+  default_question_set_id?: string | null;
+}
+
+
 export interface SiteCrawlRequest {
   max_depth?: number;
   max_urls?: number;
@@ -717,6 +725,7 @@ export type RewriteMethod =
 
 export type RewriteStatus = "draft" | "adopted" | "rejected" | "published";
 export type RewriteEngine = "extraction" | "llm";
+export type RewriteSourceType = "audit" | "page";
 export type RewriteExportFormat = "markdown" | "html" | "patch";
 export type RewritePublishMethod = "webhook" | "file_export";
 export type RewritePublishStatus = "succeeded" | "failed";
@@ -740,7 +749,7 @@ export interface RewriteRescore {
 
 export interface RewriteSummary {
   id: string;
-  source_type: "audit" | "page";
+  source_type: RewriteSourceType;
   audit_id: string | null;
   page_url: string | null;
   site_id: string | null;
@@ -765,6 +774,14 @@ export interface RewriteDetail extends RewriteSummary {
 export interface RewriteListResponse {
   items: RewriteSummary[];
   total: number;
+}
+
+export interface RewriteCreateRequest {
+  source_type: RewriteSourceType;
+  audit_id?: string | null;
+  page_url?: string | null;
+  site_id?: string | null;
+  methods?: RewriteMethod[] | null;
 }
 
 export interface RewriteUpdateRequest {
