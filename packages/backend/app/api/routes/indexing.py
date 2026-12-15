@@ -8,7 +8,7 @@ from app.alerts.policy import thresholds_from_settings
 from app.api.errors import ApiError
 from app.config import get_settings
 from app.core.audit_service import as_utc
-from app.core.redaction import redact_url
+from app.core.redaction import display_url, redact_url
 from app.core.urls import normalize_url
 from app.crawler.errors import CrawlError, InvalidUrlError
 from app.crawler.fetcher import PageFetcher
@@ -54,19 +54,19 @@ def _check_item(record) -> IndexingCheck:
     # 兼容历史数据：序列化出口再脱敏一次，保证接口响应不出现原始凭据。
     return IndexingCheck(
         id=record.id,
-        site_url=redact_url(record.site_url),
+        site_url=display_url(record.site_url),
         status=record.status,
         source=record.source,
         schedule_id=record.schedule_id,
         files=[
             IndexingFileCheck.model_validate(
-                {**item, "url": redact_url(item.get("url"))}
+                {**item, "url": display_url(item.get("url"))}
             )
             for item in record.files or []
         ],
         pages=[
             IndexingPageCheck.model_validate(
-                {**item, "url": redact_url(item.get("url"))}
+                {**item, "url": display_url(item.get("url"))}
             )
             for item in record.pages or []
         ],
@@ -175,7 +175,17 @@ async def crawl_sitemap(payload: SitemapCrawlRequest) -> SitemapCrawlResponse:
         raise ApiError(422, exc.code, exc.message) from exc
     except CrawlError as exc:
         raise ApiError(422, exc.code, exc.message) from exc
-    return SitemapCrawlResponse(**result.__dict__)
+    data = result.__dict__
+    return SitemapCrawlResponse(
+        site_url=display_url(data["site_url"]),
+        urls=[display_url(item) for item in data["urls"]],
+        pages=[{**item, "url": display_url(item.get("url"))} for item in data["pages"]],
+        skipped=[
+            {**item, "url": display_url(item.get("url"))} for item in data["skipped"]
+        ],
+        artifact=data["artifact"],
+        stats=data["stats"],
+    )
 
 
 @router.post(

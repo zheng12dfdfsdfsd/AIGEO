@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import as_utc
-from app.core.redaction import redact_text, redact_url
+from app.core.redaction import display_url, redact_text
 from app.geo.constants import (
     GRADE_A_THRESHOLD,
     GRADE_B_THRESHOLD,
@@ -106,7 +106,7 @@ def serialize_page(page: SitePage) -> SitePageItem:
     return SitePageItem(
         id=page.id,
         site_id=page.site_id,
-        url=redact_url(page.url),
+        url=display_url(page.url),
         title=redact_text(page.title),
         status=page.status,
         last_score=page.last_score,
@@ -136,6 +136,14 @@ def serialize_crawl(crawl: SiteCrawl) -> SiteCrawlSummary:
 
 def get_site(session: Session, site_id: str) -> Site | None:
     return session.get(Site, site_id)
+
+
+def get_crawl(session: Session, site_id: str, crawl_id: str) -> SiteCrawl | None:
+    return session.scalar(
+        select(SiteCrawl).where(
+            SiteCrawl.id == crawl_id, SiteCrawl.site_id == site_id
+        )
+    )
 
 
 def _ensure_question_set(session: Session, question_set_id: str) -> None:
@@ -255,7 +263,15 @@ def site_overview(session: Session, site: Site) -> SiteOverview:
     last_crawled = session.scalar(
         select(func.max(SitePage.last_crawled_at)).where(SitePage.site_id == site.id)
     )
+    page_updated = session.scalar(
+        select(func.max(SitePage.updated_at)).where(SitePage.site_id == site.id)
+    )
     average_score = round(float(average), 1) if average is not None else None
+    timestamps = [
+        value
+        for value in (as_utc(site.updated_at), as_utc(page_updated))
+        if value is not None
+    ]
     return SiteOverview(
         site_id=site.id,
         name=redact_text(site.name),
@@ -265,7 +281,7 @@ def site_overview(session: Session, site: Site) -> SiteOverview:
         average_score=average_score,
         grade=_grade_for(average_score),
         last_crawled_at=as_utc(last_crawled),
-        updated_at=as_utc(site.updated_at),
+        updated_at=max(timestamps) if timestamps else None,
     )
 
 
@@ -343,6 +359,7 @@ __all__ = [
     "create_site",
     "delete_site",
     "get_site",
+    "get_crawl",
     "list_sites",
     "mark_stale_crawls",
     "normalize_domain",

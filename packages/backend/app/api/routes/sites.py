@@ -105,8 +105,22 @@ def crawl_site(siteId: str, payload: SiteCrawlRequest, response: Response) -> Si
             summary = service.serialize_crawl(crawl)
     except service.CrawlAlreadyRunning as exc:
         raise ApiError(409, "CRAWL_ALREADY_RUNNING", str(exc)) from exc
-    response.headers["Location"] = f"/api/v1/sites/{siteId}"
+    response.headers["Location"] = f"/api/v1/sites/{siteId}/crawls/{summary.id}"
     return summary
+
+
+@router.get(
+    "/{siteId}/crawls/{crawlId}",
+    response_model=SiteCrawlSummary,
+    summary="站点爬取任务状态",
+)
+def get_crawl(siteId: str, crawlId: str) -> SiteCrawlSummary:
+    with session_scope() as session:
+        _require_site(session, siteId)
+        crawl = service.get_crawl(session, siteId, crawlId)
+        if crawl is None:
+            raise ApiError(404, "CRAWL_NOT_FOUND", f"爬取任务不存在：{crawlId}")
+        return service.serialize_crawl(crawl)
 
 
 @router.delete("/{siteId}", status_code=204, summary="删除站点（级联页面与爬取记录）")
