@@ -1,9 +1,28 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.5.2
+  version: 1.6.0
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.6.0 变更（feat/platform-v2，仅新增，向后兼容）：
+    - 整站递归爬取：`SiteCrawlRequest` 增加 `mode`（shallow/full）、`respect_sitemap`、
+      `include_patterns`、`exclude_patterns`、`rate_limit_per_host`，`max_depth` 上限放宽到 10、
+      `max_urls` 上限放宽到 20000（旧取值仍合法，默认行为不变）；
+      `SiteCrawlSummary` 增加 `mode`、`sitemap_urls`、`skipped_reasons`、`unchanged`、
+      `rate_limited_until`，进度仍由 `GET /sites/{id}/crawls/{crawlId}` 轮询；
+    - 告警外发：新增 `/alert-channels`（创建/列表）、`/alert-channels/{id}`（更新/删除）、
+      `/alert-channels/{id}/test`（测试投递）、`/alerts/{id}/deliveries`（投递记录）；
+      邮箱密码与 webhook secret 用 Fernet 密封存储，响应只回显是否配置与指纹；
+    - 静态预生成：新增 `/sites/{id}/static-generate`（202）、`/sites/{id}/artifacts`、
+      `/artifacts/{id}`、`/artifacts/{id}/download`（zip）；`ScheduleKind` 增加
+      `static_generation`，`ScheduleCreateRequest`/`ScheduleSummary` 增加可选 `site_id`；
+    - 新增错误码：`ALERT_CHANNEL_NOT_FOUND` / `ALERT_CHANNEL_INVALID` /
+      `ALERT_DELIVERY_FAILED` / `DELIVERY_TARGET_BLOCKED` / `ARTIFACT_NOT_FOUND` /
+      `ARTIFACT_NOT_READY` / `STATIC_GENERATION_FAILED`；
+    - 新增表：alert_channels / alert_deliveries / static_artifacts，并扩展
+      site_crawls / site_pages（迁移 20261215_0010）；本版本只落契约与数据模型，
+      路由与 Worker 由下一阶段实现。
 
     1.5.2 变更（fix/backend-polish，仅新增，不改既有字段）：
     - 新增 `GET /sites/{id}/crawls/{crawlId}`：返回爬取任务状态，`POST /sites/{id}/crawl`
@@ -105,11 +124,13 @@ tags:
   - name: measurement
     description: AI 平台可见性测量（问题集、真实调用、回答分析、报告对比）
   - name: schedules
-    description: 定时任务（收录复检、问题集监测）
+    description: 定时任务（收录复检、问题集监测、静态产物再生成）
   - name: alerts
-    description: 变化告警（收录状态、诊断分数、可见性指标）
+    description: 变化告警（收录状态、诊断分数、可见性指标）与外发渠道、投递记录
   - name: sites
-    description: 站点、页面清单、站点级多页爬取与聚合概览
+    description: 站点、页面清单、站点级多页/递归爬取、静态产物与聚合概览
+  - name: artifact
+    description: 静态预生成产物包（llms.txt / robots / sitemap / JSON-LD / Markdown 镜像）
   - name: rewrites
     description: 改写生成、采纳/拒绝、导出与发布
   - name: admin
@@ -1088,6 +1109,189 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/alerts/{alertId}/deliveries:
+    get:
+      tags: [alerts]
+      operationId: listAlertDeliveries
+      summary: 单条告警的外发投递记录
+      description: |
+        按渠道列出每次投递的尝试次数、状态、HTTP 状态或 SMTP 错误、下次重试时间。
+        成功与彻底失败都留痕；同一告警同一渠道 5 分钟内去重，命中时记录为 skipped。
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 投递记录（按创建时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertDeliveryListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alert-channels:
+    get:
+      tags: [alerts]
+      operationId: listAlertChannels
+      summary: 告警外发渠道列表
+      responses:
+        "200":
+          description: 渠道列表（不含凭据，只给是否配置与指纹）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    post:
+      tags: [alerts]
+      operationId: createAlertChannel
+      summary: 创建告警外发渠道（email / webhook）
+      description: |
+        `kind=email` 必须提供 `email`（smtp_host / from_address / to），
+        `kind=webhook` 必须提供 `webhook.url`；密码与 secret 只写入密封列，不回显。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertChannelCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: 渠道名重复（ALERT_CHANNEL_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 渠道配置不合法（ALERT_CHANNEL_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alert-channels/{channelId}:
+    patch:
+      tags: [alerts]
+      operationId: updateAlertChannel
+      summary: 更新渠道（名称、启停、投递配置）
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertChannelUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的渠道
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 渠道不存在（ALERT_CHANNEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 渠道配置不合法（ALERT_CHANNEL_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [alerts]
+      operationId: deleteAlertChannel
+      summary: 删除渠道（历史投递记录级联删除）
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 渠道不存在（ALERT_CHANNEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/alert-channels/{channelId}/test:
+    post:
+      tags: [alerts]
+      operationId: testAlertChannel
+      summary: 发送一条测试消息并返回投递结果
+      description: |
+        同步尝试一次投递（不进入重试队列），返回状态、HTTP 状态或错误码。
+        目标地址命中私网/回环拦截且不在白名单时返回 422 `DELIVERY_TARGET_BLOCKED`。
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 测试投递结果（可能 failed）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelTestResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 渠道不存在（ALERT_CHANNEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 目标地址被拦截（DELIVERY_TARGET_BLOCKED）或投递失败（ALERT_DELIVERY_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/v1/sites:
     post:
       tags: [sites]
@@ -1356,6 +1560,153 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/sites/{siteId}/static-generate:
+    post:
+      tags: [sites, artifact]
+      operationId: generateSiteArtifacts
+      summary: 按站点已抓取页面生成静态产物包（后台任务）
+      description: |
+        入队后返回 202 与产物摘要，产物包含 llms.txt、robots.txt 建议、sitemap.xml、
+        每页 JSON-LD 片段与 Markdown 镜像，以及 manifest.json（每个文件的 sha256、
+        生成时间与来源页面）。站点无已抓取页面时返回 409 `STATIC_GENERATION_FAILED`。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: 产物生成已入队
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 产物详情地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaticGenerateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 无可用页面或已有生成任务（STATIC_GENERATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/sites/{siteId}/artifacts:
+    get:
+      tags: [artifact]
+      operationId: listSiteArtifacts
+      summary: 站点产物包历史（版本倒序）
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: 产物列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaticArtifactListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/artifacts/{artifactId}:
+    get:
+      tags: [artifact]
+      operationId: getArtifact
+      summary: 产物详情（manifest 与文件 sha256 清单）
+      parameters:
+        - name: artifactId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 产物详情；未就绪时 status 为 queued/generating
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaticArtifactDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 产物不存在（ARTIFACT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/artifacts/{artifactId}/download:
+    get:
+      tags: [artifact]
+      operationId: downloadArtifact
+      summary: 下载产物 zip（按 manifest 逐文件校验 sha256）
+      parameters:
+        - name: artifactId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: zip 产物包
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment; filename="site-<id>-v<version>.zip"
+            X-Artifact-Sha256:
+              schema:
+                type: string
+              description: zip 包整体 sha256，便于校验
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 产物不存在（ARTIFACT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: 产物未就绪（ARTIFACT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1810,6 +2161,9 @@ components:
         - REWRITE_NOT_FOUND / REWRITE_SOURCE_REQUIRED / REWRITE_NOT_REVIEWABLE
         - PUBLISH_TARGET_REQUIRED / INDEXING_ENGINE_NOT_CONFIGURED
         - URL_SEAL_KEY_INVALID / URL_SEAL_ROTATE_IN_PROGRESS
+        - ALERT_CHANNEL_NOT_FOUND / ALERT_CHANNEL_INVALID / ALERT_DELIVERY_FAILED
+        - DELIVERY_TARGET_BLOCKED
+        - ARTIFACT_NOT_FOUND / ARTIFACT_NOT_READY / STATIC_GENERATION_FAILED
         - UNAUTHORIZED / RATE_LIMITED
         - NOT_FOUND / HTTP_ERROR
       enum:
@@ -1847,6 +2201,13 @@ components:
         - INDEXING_ENGINE_NOT_CONFIGURED
         - URL_SEAL_KEY_INVALID
         - URL_SEAL_ROTATE_IN_PROGRESS
+        - ALERT_CHANNEL_NOT_FOUND
+        - ALERT_CHANNEL_INVALID
+        - ALERT_DELIVERY_FAILED
+        - DELIVERY_TARGET_BLOCKED
+        - ARTIFACT_NOT_FOUND
+        - ARTIFACT_NOT_READY
+        - STATIC_GENERATION_FAILED
         - UNAUTHORIZED
         - RATE_LIMITED
         - NOT_FOUND
@@ -3852,7 +4213,7 @@ components:
 
     ScheduleKind:
       type: string
-      enum: [indexing_recheck, measurement_monitor]
+      enum: [indexing_recheck, measurement_monitor, static_generation]
 
     ScheduleStatus:
       type: string
@@ -3869,6 +4230,10 @@ components:
           minimum: 60
           maximum: 2592000
           default: 86400
+        site_id:
+          type: [string, "null"]
+          maxLength: 36
+          description: static_generation 类型必填，指向要重新生成产物的站点
         site_url:
           type: [string, "null"]
           maxLength: 2048
@@ -3939,6 +4304,8 @@ components:
           format: uuid
         kind:
           $ref: "#/components/schemas/ScheduleKind"
+        site_id:
+          type: [string, "null"]
         site_url:
           type: [string, "null"]
         key_pages:
@@ -4116,6 +4483,250 @@ components:
         updated:
           type: integer
 
+    AlertChannelKind:
+      type: string
+      enum: [email, webhook]
+
+    EmailChannelConfig:
+      type: object
+      required: [smtp_host, from_address, to]
+      properties:
+        smtp_host:
+          type: string
+        smtp_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 587
+        tls_mode:
+          type: string
+          enum: [none, starttls, ssl]
+          default: starttls
+        username:
+          type: [string, "null"]
+        password:
+          type: [string, "null"]
+          description: 仅写入；落库前 Fernet 加密，响应不回显
+        from_address:
+          type: string
+        to:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+
+    WebhookChannelConfig:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        secret:
+          type: [string, "null"]
+          description: 仅写入；用于 X-GEO-Signature（HMAC-SHA256，时间戳参与），响应不回显
+
+    AlertChannelCreateRequest:
+      type: object
+      required: [name, kind]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        kind:
+          $ref: "#/components/schemas/AlertChannelKind"
+        enabled:
+          type: boolean
+          default: true
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/EmailChannelConfig"
+            - type: "null"
+        webhook:
+          oneOf:
+            - $ref: "#/components/schemas/WebhookChannelConfig"
+            - type: "null"
+
+    AlertChannelUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        enabled:
+          type: boolean
+        email:
+          oneOf:
+            - $ref: "#/components/schemas/EmailChannelConfig"
+            - type: "null"
+        webhook:
+          oneOf:
+            - $ref: "#/components/schemas/WebhookChannelConfig"
+            - type: "null"
+
+    AlertChannelSummary:
+      type: object
+      required:
+        - id
+        - name
+        - kind
+        - enabled
+        - config
+        - secret_configured
+        - secret_fingerprint
+        - last_tested_at
+        - last_test_status
+        - last_test_error
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/AlertChannelKind"
+        enabled:
+          type: boolean
+        config:
+          type: object
+          additionalProperties: true
+          description: 脱敏后的非敏感配置（主机/端口/发件人/收件人/webhook 地址与头名称）
+        secret_configured:
+          type: boolean
+        secret_fingerprint:
+          type: [string, "null"]
+        last_tested_at:
+          type: [string, "null"]
+          format: date-time
+        last_test_status:
+          type: [string, "null"]
+          enum: [succeeded, failed, null]
+        last_test_error:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AlertChannelListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertChannelSummary"
+        total:
+          type: integer
+
+    AlertChannelTestResponse:
+      type: object
+      required:
+        - channel_id
+        - status
+        - http_status
+        - error_code
+        - error_message
+        - latency_ms
+        - attempted_at
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [succeeded, failed]
+        http_status:
+          type: [integer, "null"]
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        latency_ms:
+          type: integer
+        attempted_at:
+          type: string
+          format: date-time
+
+    AlertDeliveryItem:
+      type: object
+      required:
+        - id
+        - alert_id
+        - channel_id
+        - channel_name
+        - status
+        - attempts
+        - max_attempts
+        - http_status
+        - smtp_error
+        - error_code
+        - error_message
+        - next_retry_at
+        - last_attempt_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        alert_id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        channel_name:
+          type: string
+        status:
+          $ref: "#/components/schemas/AlertDeliveryStatus"
+        attempts:
+          type: integer
+        max_attempts:
+          type: integer
+        http_status:
+          type: [integer, "null"]
+        smtp_error:
+          type: [string, "null"]
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        next_retry_at:
+          type: [string, "null"]
+          format: date-time
+        last_attempt_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AlertDeliveryStatus:
+      type: string
+      enum: [pending, succeeded, failed, skipped]
+
+    AlertDeliveryListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertDeliveryItem"
+        total:
+          type: integer
+
     SitePageStatus:
       type: string
       enum: [pending, crawling, ok, issue, failed]
@@ -4263,17 +4874,49 @@ components:
 
     SiteCrawlRequest:
       type: object
+      description: |
+        站点爬取参数。`shallow` 只抓入口附近页面，`full` 按 robots 的 sitemap →
+        sitemapindex 递归 → 页面链接广度优先的顺序递归整站，同源、去重、逐 URL 判 robots。
+        1.6.0 放宽上限并新增字段，旧取值仍合法。
       properties:
+        mode:
+          $ref: "#/components/schemas/SiteCrawlMode"
         max_depth:
           type: integer
           minimum: 0
-          maximum: 5
+          maximum: 10
           default: 2
         max_urls:
           type: integer
           minimum: 1
-          maximum: 2000
+          maximum: 20000
           default: 200
+        respect_sitemap:
+          type: boolean
+          default: true
+          description: 是否读取 robots 中的 Sitemap 并从 sitemap/sitemapindex 发现 URL
+        include_patterns:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: 只抓取路径匹配这些通配符的页面；为空表示不限制
+        exclude_patterns:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: 路径命中任一通配符即跳过
+        rate_limit_per_host:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 2
+          description: 同一主机每秒最多请求数
+
+    SiteCrawlMode:
+      type: string
+      enum: [shallow, full]
 
     SiteCrawlSummary:
       type: object
@@ -4300,6 +4943,8 @@ components:
           format: uuid
         status:
           $ref: "#/components/schemas/SiteCrawlStatus"
+        mode:
+          $ref: "#/components/schemas/SiteCrawlMode"
         max_depth:
           type: integer
         max_urls:
@@ -4310,6 +4955,23 @@ components:
           type: integer
         skipped:
           type: integer
+        unchanged:
+          type: integer
+          description: 命中 ETag/Last-Modified 或内容摘要未变而跳过的页面数
+        sitemap_urls:
+          type: array
+          items:
+            type: string
+          description: 本次从 robots/sitemapindex 解析出的 sitemap 地址
+        skipped_reasons:
+          type: object
+          additionalProperties:
+            type: integer
+          description: 跳过原因分桶（robots/non_html/limit/duplicate/offsite/http_error）
+        rate_limited_until:
+          type: [string, "null"]
+          format: date-time
+          description: 触发限速时的可继续时间，null 表示未限速
         error_code:
           type: [string, "null"]
         error_message:
@@ -4322,6 +4984,142 @@ components:
           format: date-time
         finished_at:
           type: [string, "null"]
+          format: date-time
+
+    StaticArtifactFile:
+      type: object
+      required: [path, kind, sha256, size, source_url]
+      properties:
+        path:
+          type: string
+          description: 产物包内相对路径
+        kind:
+          $ref: "#/components/schemas/ArtifactFileKind"
+        sha256:
+          type: string
+          description: 文件内容 sha256（小写十六进制）
+        size:
+          type: integer
+        source_url:
+          type: [string, "null"]
+          description: 来源页面地址；聚合文件（llms.txt/sitemap 等）为 null
+
+    ArtifactFileKind:
+      type: string
+      enum: [llms_txt, robots_txt, sitemap_xml, jsonld, markdown, manifest]
+
+    StaticArtifactDiffSummary:
+      type: object
+      required: [added, removed, changed, unchanged]
+      properties:
+        added:
+          type: integer
+        removed:
+          type: integer
+        changed:
+          type: integer
+        unchanged:
+          type: integer
+
+    StaticArtifactSummary:
+      type: object
+      required:
+        - id
+        - site_id
+        - status
+        - version
+        - file_count
+        - total_bytes
+        - source_page_count
+        - previous_artifact_id
+        - diff_summary
+        - error_code
+        - error_message
+        - created_at
+        - ready_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/ArtifactStatus"
+        version:
+          type: integer
+          description: 站点内单调递增的版本号
+        file_count:
+          type: integer
+        total_bytes:
+          type: integer
+        source_page_count:
+          type: integer
+        previous_artifact_id:
+          type: [string, "null"]
+        diff_summary:
+          oneOf:
+            - $ref: "#/components/schemas/StaticArtifactDiffSummary"
+            - type: "null"
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        ready_at:
+          type: [string, "null"]
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ArtifactStatus:
+      type: string
+      enum: [queued, generating, ready, failed]
+
+    StaticArtifactDetail:
+      allOf:
+        - $ref: "#/components/schemas/StaticArtifactSummary"
+        - type: object
+          required: [manifest, files]
+          properties:
+            manifest:
+              type: object
+              additionalProperties: true
+              description: 版本、生成时间、来源页面与每文件 sha256 的汇总
+            files:
+              type: array
+              items:
+                $ref: "#/components/schemas/StaticArtifactFile"
+
+    StaticArtifactListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaticArtifactSummary"
+        total:
+          type: integer
+
+    StaticGenerateResponse:
+      type: object
+      required: [artifact_id, site_id, status, created_at]
+      properties:
+        artifact_id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/ArtifactStatus"
+        created_at:
+          type: string
           format: date-time
 
     SiteOverview:

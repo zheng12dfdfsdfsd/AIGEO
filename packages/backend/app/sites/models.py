@@ -5,7 +5,8 @@
     sites 1─N site_crawls（每次站点级多页爬取的后台任务）
     sites N─1 question_sets（默认目标问题集，删除时置空）
 
-表结构由 Alembic ``20261215_0008_platform_complete`` 创建，``20261215_0009`` 扩展。
+表结构由 Alembic ``20261215_0008_platform_complete`` 创建，``20261215_0009`` 与
+``20261215_0010_platform_v2``（递归爬取参数、增量缓存、断点游标）扩展。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -75,6 +77,13 @@ class SitePage(Base):
     last_crawled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # 递归爬取与增量抓取所需的页面级元数据。
+    depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lastmod: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    etag: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    http_last_modified: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -99,11 +108,24 @@ class SiteCrawl(Base):
         String(36), ForeignKey("sites.id", ondelete="CASCADE"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="shallow")
     max_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     max_urls: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
+    respect_sitemap: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    include_patterns: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    exclude_patterns: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    rate_limit_per_host: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    # 断点续爬游标：{frontier: [...], visited: n, depth: d}，Worker 重启后按游标继续。
+    cursor: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    sitemap_urls: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    skipped_reasons: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False, default=dict)
     discovered: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     crawled: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unchanged: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rate_limited_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

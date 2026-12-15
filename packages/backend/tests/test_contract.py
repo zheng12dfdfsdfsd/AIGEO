@@ -8,7 +8,8 @@ from openapi_spec_validator import validate
 
 from app.alerts import schemas as alerts
 from app.measurement import schemas as measurement
-from app.schemas import admin, batch, indexing, metrics, rewrite, schedule, site
+from app.schemas import admin, artifact, batch, indexing, metrics, rewrite, schedule, site
+from app.schemas import alert_channel as channels
 from app.schemas import audit as models
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
@@ -130,6 +131,21 @@ def _properties(spec: dict, name: str) -> set[str]:
         (site.SiteCrawlRequest, "SiteCrawlRequest"),
         (site.SiteCrawlSummary, "SiteCrawlSummary"),
         (site.SiteOverview, "SiteOverview"),
+        (channels.EmailChannelConfig, "EmailChannelConfig"),
+        (channels.WebhookChannelConfig, "WebhookChannelConfig"),
+        (channels.AlertChannelCreateRequest, "AlertChannelCreateRequest"),
+        (channels.AlertChannelUpdateRequest, "AlertChannelUpdateRequest"),
+        (channels.AlertChannelSummary, "AlertChannelSummary"),
+        (channels.AlertChannelListResponse, "AlertChannelListResponse"),
+        (channels.AlertChannelTestResponse, "AlertChannelTestResponse"),
+        (channels.AlertDeliveryItem, "AlertDeliveryItem"),
+        (channels.AlertDeliveryListResponse, "AlertDeliveryListResponse"),
+        (artifact.StaticArtifactFile, "StaticArtifactFile"),
+        (artifact.StaticArtifactDiffSummary, "StaticArtifactDiffSummary"),
+        (artifact.StaticArtifactSummary, "StaticArtifactSummary"),
+        (artifact.StaticArtifactDetail, "StaticArtifactDetail"),
+        (artifact.StaticArtifactListResponse, "StaticArtifactListResponse"),
+        (artifact.StaticGenerateResponse, "StaticGenerateResponse"),
         (rewrite.RewriteCreateRequest, "RewriteCreateRequest"),
         (rewrite.RewriteRuleDelta, "RewriteRuleDelta"),
         (rewrite.RewriteRescore, "RewriteRescore"),
@@ -153,3 +169,45 @@ def _properties(spec: dict, name: str) -> set[str]:
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:
     validate(spec)
     assert _properties(spec, schema_name) == set(model.model_fields)
+
+
+def test_contract_version_and_paths(spec: dict) -> None:
+    """1.6.0 只新增：版本、路径集合与新增端点必须齐全。"""
+    validate(spec)
+    assert spec["info"]["version"] == "1.6.0"
+    paths = set(spec["paths"])
+    assert len(paths) == 52, f"路径数应为 52，实际 {len(paths)}"
+    assert {
+        "/api/v1/alert-channels",
+        "/api/v1/alert-channels/{channelId}",
+        "/api/v1/alert-channels/{channelId}/test",
+        "/api/v1/alerts/{alertId}/deliveries",
+        "/api/v1/sites/{siteId}/static-generate",
+        "/api/v1/sites/{siteId}/artifacts",
+        "/api/v1/artifacts/{artifactId}",
+        "/api/v1/artifacts/{artifactId}/download",
+    } <= paths
+    # 1.5.2 既有路径保持不变（只增不改）。
+    assert {
+        "/api/v1/audits",
+        "/api/v1/batches",
+        "/api/v1/measurement/question-sets/{questionSetId}/competitors",
+        "/api/v1/rewrites/{rewriteId}/publish",
+        "/api/v1/admin/url-seal/rotate",
+        "/api/v1/sites/{siteId}/crawls/{crawlId}",
+    } <= paths
+
+
+def test_contract_error_codes(spec: dict) -> None:
+    """新增错误码必须进入 ErrorCode 枚举，并与错误响应说明一致。"""
+    validate(spec)
+    codes = set(spec["components"]["schemas"]["ErrorCode"]["enum"])
+    assert {
+        "ALERT_CHANNEL_NOT_FOUND",
+        "ALERT_CHANNEL_INVALID",
+        "ALERT_DELIVERY_FAILED",
+        "DELIVERY_TARGET_BLOCKED",
+        "ARTIFACT_NOT_FOUND",
+        "ARTIFACT_NOT_READY",
+        "STATIC_GENERATION_FAILED",
+    } <= codes

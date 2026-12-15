@@ -7,13 +7,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-ScheduleKind = Literal["indexing_recheck", "measurement_monitor"]
+ScheduleKind = Literal["indexing_recheck", "measurement_monitor", "static_generation"]
 ScheduleStatus = Literal["succeeded", "partial", "skipped", "failed"]
 
 
 class ScheduleCreateRequest(BaseModel):
     kind: ScheduleKind
     interval_seconds: int = Field(default=86400, ge=60, le=2592000)
+    site_id: str | None = Field(default=None, max_length=36)
     site_url: str | None = Field(default=None, max_length=2048)
     key_pages: list[str] = Field(default_factory=list)
     question_set_id: str | None = Field(default=None, max_length=64)
@@ -33,6 +34,7 @@ class ScheduleUpdateRequest(BaseModel):
 class ScheduleSummary(BaseModel):
     id: str
     kind: ScheduleKind
+    site_id: str | None
     site_url: str | None
     key_pages: list[str]
     question_set_id: str | None
