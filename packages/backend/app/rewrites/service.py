@@ -309,7 +309,7 @@ async def publish_rewrite(
     rewrite_id: str,
     payload: RewritePublishRequest,
 ) -> RewritePublishResult:
-    # 先做状态校验：未采纳/不存在优先于目标参数校验返回，保持 1.5.0 语义。
+    # 先做状态校验：未采纳/不存在优先于目标参数校验返回，保持既有语义。
     with session_scope() as session:
         existing = session.get(Rewrite, rewrite_id)
         if existing is None:

@@ -25,6 +25,17 @@ from app.measurement.inputs import (
 MeasurementStatus = Literal["queued", "running", "succeeded", "partial", "failed"]
 MeasurementSource = Literal["platform", "manual"]
 MeasurementMode = Literal["local_heuristic", "external", "manual", "web_session"]
+MeasurementPlatform = Literal[
+    "local",
+    "perplexity",
+    "doubao",
+    "kimi",
+    "openai_compatible",
+    "gemini",
+    "chatgpt",
+    "doubao_web",
+    "qwen_web",
+]
 CellStatus = Literal["answered", "partial", "failed"]
 
 
@@ -139,7 +150,7 @@ class QuestionSetListResponse(BaseModel):
 
 
 class PlatformCapability(BaseModel):
-    platform: str
+    platform: MeasurementPlatform
     mode: MeasurementMode
     configured: bool
     model: str | None
@@ -154,7 +165,7 @@ class PlatformCapabilityList(BaseModel):
 
 
 class MeasurementRunRequest(BaseModel):
-    platforms: list[str] = Field(default_factory=list)
+    platforms: list[MeasurementPlatform] = Field(default_factory=list)
     label: str | None = Field(default=None, max_length=200)
 
     @field_validator("platforms")
@@ -425,3 +436,23 @@ class CompetitorsResponse(BaseModel):
     competitors: list[str]
     rows: list[QuestionCompetitorRow]
     generated_at: datetime
+
+
+class VisibilityTrendPoint(BaseModel):
+    """单个快照的聚合指标；由既有快照派生，不新建表。"""
+
+    snapshot_id: str
+    captured_at: datetime
+    platforms: list[MeasurementPlatform]
+    questions_count: int
+    mention_rate: float
+    citation_rate: float
+    visibility: float
+    avg_rank: float | None
+
+
+class VisibilityTrendResponse(BaseModel):
+    question_set_id: str
+    platform_filter: list[MeasurementPlatform]
+    items: list[VisibilityTrendPoint]
+    total: int

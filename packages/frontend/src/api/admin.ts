@@ -2,7 +2,7 @@ import type { UrlSealRotateRequest, UrlSealRotateResponse } from "../types";
 import { requestWithMock } from "./client";
 
 /**
- * 运维接口客户端（contracts/openapi.yaml 1.5.0：admin）。
+ * 运维接口客户端（contracts/openapi.yaml 1.6.0：admin）。
  *
  * 密钥只随本次请求发送，响应不回显密钥；页面展示影响条数、失败条数与状态。
  */

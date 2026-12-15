@@ -634,7 +634,7 @@ export interface AlertReadAllResponse {
   updated: number;
 }
 
-// 站点（契约 1.5.1：sites）
+// 站点（契约 1.6.0：sites）
 export type SitePageStatus = "pending" | "crawling" | "ok" | "issue" | "failed";
 export type SiteCrawlStatus = "queued" | "running" | "succeeded" | "failed";
 
@@ -679,19 +679,29 @@ export interface SiteCreateRequest {
 
 
 export interface SiteCrawlRequest {
+  mode?: "shallow" | "full";
   max_depth?: number;
   max_urls?: number;
+  respect_sitemap?: boolean;
+  include_patterns?: string[];
+  exclude_patterns?: string[];
+  rate_limit_per_host?: number;
 }
 
 export interface SiteCrawlSummary {
   id: string;
   site_id: string;
   status: SiteCrawlStatus;
+  mode: "shallow" | "full";
   max_depth: number;
   max_urls: number;
   discovered: number;
   crawled: number;
   skipped: number;
+  unchanged: number;
+  sitemap_urls: string[];
+  skipped_reasons: Record<string, number>;
+  rate_limited_until: string | null;
   error_code: string | null;
   error_message: string | null;
   created_at: string;
@@ -711,7 +721,7 @@ export interface SiteOverview {
   updated_at: string;
 }
 
-// 改写与发布（契约 1.5.1：rewrites）
+// 改写与发布（契约 1.6.0：rewrites）
 export type RewriteMethod =
   | "cite_sources"
   | "quotation_addition"
@@ -815,7 +825,7 @@ export interface RewritePublishResult {
   published_at: string;
 }
 
-// 索引提交（契约 1.5.1：indexing submit / submissions）
+// 索引提交（契约 1.6.0：indexing submit / submissions）
 export type IndexingEngine = "indexnow" | "baidu" | "google";
 export type IndexingSubmissionStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 export type IndexingSubmitItemStatus = "submitted" | "skipped" | "failed";
@@ -864,7 +874,7 @@ export interface IndexingSubmissionListResponse {
   total: number;
 }
 
-// 竞品对比（契约 1.5.1：measurement competitors）
+// 竞品对比（契约 1.6.0：measurement competitors）
 export interface CompetitorMetric {
   name: string;
   domain: string;
@@ -892,7 +902,7 @@ export interface CompetitorsResponse {
   generated_at: string;
 }
 
-// 运维：URL 密封密钥轮换（契约 1.5.1：admin）
+// 运维：URL 密封密钥轮换（契约 1.6.0：admin）
 export interface UrlSealRotateRequest {
   new_key: string;
   dry_run?: boolean;

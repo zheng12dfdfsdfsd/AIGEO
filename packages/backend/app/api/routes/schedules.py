@@ -45,6 +45,7 @@ def _summary(task: ScheduledTask) -> ScheduleSummary:
     return ScheduleSummary(
         id=task.id,
         kind=task.kind,
+        site_id=target.get("site_id"),
         site_url=display_url(raw_site) if raw_site else None,
         key_pages=[display_url(item) for item in target.get("key_pages") or []],
         question_set_id=target.get("question_set_id"),
@@ -167,6 +168,14 @@ def create_schedule(payload: ScheduleCreateRequest) -> ScheduleSummary:
             "key_pages": [redact_url(url) for url in key_pages],
         }
         target_sealed = _seal_target(executable, seal_key) if seal_required else None
+    elif payload.kind == "static_generation":
+        # 静态产物再生成：只落任务定义；生成逻辑在 Worker 侧实现（下一阶段）。
+        if not (payload.site_id or "").strip():
+            raise ApiError(422, "VALIDATION_ERROR", "静态产物再生成任务必须提供 site_id")
+        target = {
+            "site_id": payload.site_id,
+            "label": payload.label or f"static:{payload.site_id}",
+        }
     else:
         if not (payload.question_set_id or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "定时监测任务必须提供 question_set_id")

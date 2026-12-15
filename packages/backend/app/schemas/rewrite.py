@@ -1,4 +1,4 @@
-"""改写与发布接口模型（与 contracts/openapi.yaml 1.5.1 一一对应）。"""
+"""改写与发布接口模型（与 contracts/openapi.yaml 1.6.0 一一对应）。"""
 
 from __future__ import annotations
 
@@ -87,6 +87,8 @@ class RewriteDetail(RewriteSummary):
     note: str | None
     reviewed_at: datetime | None
     published_at: datetime | None
+    llm_model: str | None = None
+    llm_elapsed_ms: int | None = None
 
 
 class RewriteListResponse(BaseModel):
