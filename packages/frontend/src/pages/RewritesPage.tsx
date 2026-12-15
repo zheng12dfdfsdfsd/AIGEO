@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { rewritePath } from "../router";
 import type { RewriteStatus, RewriteSummary } from "../types";
 import {
+  REWRITE_ENGINE_LABELS,
   REWRITE_METHOD_LABELS,
   REWRITE_STATUS_LABELS,
   formatDateTime,
@@ -126,6 +127,7 @@ export function RewritesPage() {
                   <th scope="col">来源</th>
                   <th scope="col">目标</th>
                   <th scope="col">改写方法</th>
+                  <th scope="col">引擎</th>
                   <th scope="col">状态</th>
                   <th scope="col">创建于</th>
                   <th scope="col">更新于</th>
@@ -153,6 +155,11 @@ export function RewritesPage() {
                         {item.methods.length > 3 ? (
                           <span className="chip chip-muted">+{item.methods.length - 3}</span>
                         ) : null}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="badge badge-neutral">
+                        {REWRITE_ENGINE_LABELS[item.engine]}
                       </span>
                     </td>
                     <td>

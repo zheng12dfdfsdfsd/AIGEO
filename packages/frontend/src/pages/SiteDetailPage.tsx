@@ -278,7 +278,7 @@ export function SiteDetailPage({ siteId }: Props) {
           <strong className="stat-value stat-value-sm">
             {formatDateTime(overview.last_crawled_at)}
           </strong>
-          <span className="stat-hint">聚合结果更新于 {formatDateTime(overview.updated_at)}</span>
+          <span className="stat-hint">站点更新于 {formatDateTime(overview.updated_at)}</span>
         </div>
       </div>
 

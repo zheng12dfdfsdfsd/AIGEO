@@ -634,7 +634,7 @@ export interface AlertReadAllResponse {
   updated: number;
 }
 
-// 站点（契约 1.5.0：sites）
+// 站点（契约 1.5.1：sites）
 export type SitePageStatus = "pending" | "crawling" | "ok" | "issue" | "failed";
 export type SiteCrawlStatus = "queued" | "running" | "succeeded" | "failed";
 
@@ -703,7 +703,7 @@ export interface SiteOverview {
   updated_at: string;
 }
 
-// 改写与发布（契约 1.5.0：rewrites）
+// 改写与发布（契约 1.5.1：rewrites）
 export type RewriteMethod =
   | "cite_sources"
   | "quotation_addition"
@@ -716,6 +716,7 @@ export type RewriteMethod =
   | "keyword_stuffing";
 
 export type RewriteStatus = "draft" | "adopted" | "rejected" | "published";
+export type RewriteEngine = "extraction" | "llm";
 export type RewriteExportFormat = "markdown" | "html" | "patch";
 export type RewritePublishMethod = "webhook" | "file_export";
 export type RewritePublishStatus = "succeeded" | "failed";
@@ -745,6 +746,7 @@ export interface RewriteSummary {
   site_id: string | null;
   status: RewriteStatus;
   methods: RewriteMethod[];
+  engine: RewriteEngine;
   created_at: string;
   updated_at: string;
 }
@@ -796,7 +798,7 @@ export interface RewritePublishResult {
   published_at: string;
 }
 
-// 索引提交（契约 1.5.0：indexing submit / submissions）
+// 索引提交（契约 1.5.1：indexing submit / submissions）
 export type IndexingEngine = "indexnow" | "baidu" | "google";
 export type IndexingSubmissionStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 export type IndexingSubmitItemStatus = "submitted" | "skipped" | "failed";
@@ -845,7 +847,7 @@ export interface IndexingSubmissionListResponse {
   total: number;
 }
 
-// 竞品对比（契约 1.5.0：measurement competitors）
+// 竞品对比（契约 1.5.1：measurement competitors）
 export interface CompetitorMetric {
   name: string;
   domain: string;
@@ -873,7 +875,7 @@ export interface CompetitorsResponse {
   generated_at: string;
 }
 
-// 运维：URL 密封密钥轮换（契约 1.5.0：admin）
+// 运维：URL 密封密钥轮换（契约 1.5.1：admin）
 export interface UrlSealRotateRequest {
   new_key: string;
   dry_run?: boolean;

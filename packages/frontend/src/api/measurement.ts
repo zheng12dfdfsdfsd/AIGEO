@@ -11,8 +11,7 @@ import type {
   SnapshotDetail,
   SnapshotSummary,
 } from "../types";
-import { request } from "./client";
-import { devRequest } from "./devMock";
+import { request, requestWithMock } from "./client";
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
@@ -123,13 +122,13 @@ export function getMeasurementReport(
 /**
  * 竞品对比（contracts/openapi.yaml 1.5.0）：
  * 目标与竞品在同一问题上的提及、引用、排名对比。
- * 后端路由未就绪时由 src/api/devMock.ts 统一返回示例数据。
+ * 默认走真实接口；仅显式设置 VITE_DEV_MOCK=true 时由 src/api/devMock.ts 提供示例数据。
  */
 export function getQuestionSetCompetitors(
   questionSetId: string,
   snapshotId?: string,
 ): Promise<CompetitorsResponse> {
-  return devRequest<CompetitorsResponse>(
+  return requestWithMock<CompetitorsResponse>(
     `/api/v1/measurement/question-sets/${encodeURIComponent(questionSetId)}/competitors${buildQuery({
       snapshot_id: snapshotId,
     })}`,

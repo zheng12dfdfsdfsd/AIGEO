@@ -17,6 +17,7 @@ import type {
   RewritePublishResult,
 } from "../types";
 import {
+  REWRITE_ENGINE_LABELS,
   REWRITE_METHOD_LABELS,
   REWRITE_STATUS_LABELS,
   formatDateTime,
@@ -133,6 +134,7 @@ export function RewriteDetailPage({ rewriteId }: Props) {
       });
       setPublishResult(result);
       if (result.status === "succeeded") {
+        setNotice(null);
         setDetail((previous) =>
           previous
             ? {
@@ -235,7 +237,8 @@ export function RewriteDetailPage({ rewriteId }: Props) {
         <header className="card-header">
           <h2>应用的改写方法</h2>
           <span className="muted small">
-            {detail.methods.length} 种方法 · 规则版本 {detail.rescore?.rules_version ?? "—"}
+            {detail.methods.length} 种方法 · 引擎 {REWRITE_ENGINE_LABELS[detail.engine]} · 规则版本{" "}
+            {detail.rescore?.rules_version ?? "—"}
           </span>
         </header>
         <span className="chips">
@@ -262,7 +265,7 @@ export function RewriteDetailPage({ rewriteId }: Props) {
       <section className="card" aria-label="逐规则变化">
         <header className="card-header">
           <h2>逐规则变化</h2>
-          <span className="muted small">{detail.rule_deltas.length} 条规则发生变化</span>
+          <span className="muted small">{detail.rule_deltas.length} 条规则评分</span>
         </header>
         {detail.rule_deltas.length === 0 ? (
           <p className="inline-empty">本次改写没有触发规则分变化。</p>

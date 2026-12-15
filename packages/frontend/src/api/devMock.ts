@@ -1,12 +1,10 @@
 /*
  * 开发态示例数据（唯一 mock 边界）。
  *
- * 背景：contracts/openapi.yaml 1.5.0 已冻结站点、改写、索引提交、竞品对比与密钥轮换接口，
- * 但后端业务路由尚未实现（见 ARCHITECTURE.md §1.4 / §16）。为让前端可以先行联调与验收，
- * 这里按契约字段构造示例数据；所有 mock 逻辑、内存状态与示例文案都集中在本文件。
+ * 仅当显式设置 VITE_DEV_MOCK=true 且处于开发模式时，client.requestWithMock 才会动态加载本文件。
+ * 默认走真实接口；生产构建不会包含本文件。
  *
- * 切换真实接口：后端落地后设置 VITE_LIVE_PLATFORM_API=true 即可让本文件直接透传 request，
- * 不需要改动任何页面或 api 模块。生产构建（import.meta.env.DEV=false）始终走真实接口。
+ * 契约版本：contracts/openapi.yaml 1.5.1（rewrites 增加 engine 字段）。
  */
 import type {
   CompetitorsResponse,
@@ -36,10 +34,7 @@ import type {
   UrlSealRotateRequest,
   UrlSealRotateResponse,
 } from "../types";
-import { ApiError, request } from "./client";
-
-export const DEV_MOCK_ENABLED =
-  import.meta.env.DEV && import.meta.env.VITE_LIVE_PLATFORM_API !== "true";
+import { ApiError } from "./client";
 
 const API_PREFIX = "/api/v1";
 
@@ -353,6 +348,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: SITE_ONE,
     status: "draft",
     methods: ["cite_sources", "statistics_addition", "fluency_optimization", "unique_words"],
+    engine: "extraction",
     created_at: minutesAgo(170),
     updated_at: minutesAgo(170),
     original_text:
@@ -398,6 +394,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: SITE_ONE,
     status: "adopted",
     methods: ["quotation_addition", "authoritative_tone", "technical_terms"],
+    engine: "llm",
     created_at: minutesAgo(320),
     updated_at: minutesAgo(95),
     original_text:
@@ -442,6 +439,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: null,
     status: "published",
     methods: ["easy_to_understand", "fluency_optimization"],
+    engine: "extraction",
     created_at: daysAgo(2),
     updated_at: daysAgo(1),
     original_text:
@@ -484,6 +482,7 @@ function rewriteSummary(item: RewriteDetail): RewriteSummary {
     site_id: item.site_id,
     status: item.status,
     methods: item.methods,
+    engine: item.engine,
     created_at: item.created_at,
     updated_at: item.updated_at,
   };
@@ -875,11 +874,7 @@ function rotateSealKey(body: UrlSealRotateRequest): UrlSealRotateResponse {
 
 /* --------------------------------- 路由 ---------------------------------- */
 
-export async function devRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!DEV_MOCK_ENABLED) {
-    return request<T>(path, init);
-  }
-
+export async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
   await delay();
   const url = new URL(path, "http://dev-mock.local");
   const method = (init?.method ?? "GET").toUpperCase();
