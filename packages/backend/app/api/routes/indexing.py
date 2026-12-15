@@ -14,6 +14,8 @@ from app.crawler.errors import CrawlError, InvalidUrlError
 from app.crawler.fetcher import PageFetcher
 from app.db.session import session_scope
 from app.indexing import checks as check_service
+from app.indexing import submissions as submission_service
+from app.indexing.engines import EngineNotConfigured
 from app.indexing.generator import (
     PageLink,
     build_llms_txt,
@@ -33,6 +35,9 @@ from app.schemas.indexing import (
     IndexingGenerateResponse,
     IndexingPageCheck,
     IndexingRecheckRequest,
+    IndexingSubmissionListResponse,
+    IndexingSubmitRequest,
+    IndexingSubmitResponse,
     IndexingValidateRequest,
     IndexingValidateResponse,
     JsonLdBlock,
@@ -233,3 +238,31 @@ def get_check(checkId: str) -> IndexingCheck:
         if record is None:
             raise ApiError(404, "INDEXING_CHECK_NOT_FOUND", f"复检记录不存在：{checkId}")
         return _check_item(record)
+
+
+@router.post(
+    "/submit",
+    response_model=IndexingSubmitResponse,
+    summary="向索引引擎逐条提交 URL（无凭据 409 且不落库）",
+)
+async def submit_indexing(payload: IndexingSubmitRequest) -> IndexingSubmitResponse:
+    try:
+        return await submission_service.submit(get_settings(), payload)
+    except EngineNotConfigured as exc:
+        raise ApiError(409, "INDEXING_ENGINE_NOT_CONFIGURED", str(exc)) from exc
+
+
+@router.get(
+    "/submissions",
+    response_model=IndexingSubmissionListResponse,
+    summary="索引提交历史（可按引擎过滤）",
+)
+def list_indexing_submissions(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    engine: str | None = Query(default=None, pattern="^(indexnow|baidu|google)$"),
+) -> IndexingSubmissionListResponse:
+    with session_scope() as session:
+        return submission_service.list_submissions(
+            session, limit=limit, offset=offset, engine=engine
+        )

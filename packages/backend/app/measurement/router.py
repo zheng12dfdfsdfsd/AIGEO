@@ -11,6 +11,10 @@ from fastapi import APIRouter, BackgroundTasks, Query, Response
 from app.api.errors import ApiError
 from app.db.session import session_scope
 from app.measurement import serializers, service, store
+from app.measurement.competitors import (
+    build_competitors_response,
+    latest_completed_snapshot,
+)
 from app.measurement.constants import (
     DEFAULT_ANSWER_PAGE_SIZE,
     MAX_ANSWER_PAGE_SIZE,
@@ -18,6 +22,7 @@ from app.measurement.constants import (
 from app.measurement.report import build_comparison, build_rows
 from app.measurement.runner import MeasurementRunner
 from app.measurement.schemas import (
+    CompetitorsResponse,
     ManualAnswersRequest,
     MeasurementAnswerListResponse,
     MeasurementReportResponse,
@@ -252,6 +257,34 @@ def list_answers(
             "items": [serializers.answer_item(item) for item in items],
             "total": total,
         }
+
+
+@router.get(
+    "/question-sets/{questionSetId}/competitors",
+    response_model=CompetitorsResponse,
+    summary="目标与竞品在同一问题上的提及、引用、排名对比",
+)
+def get_competitors(
+    questionSetId: str,
+    snapshot_id: str | None = Query(default=None),
+) -> dict:
+    with session_scope() as session:
+        question_set = _get_question_set(session, questionSetId)
+        if snapshot_id:
+            snapshot = _get_snapshot(session, snapshot_id)
+            if snapshot.question_set_id != question_set.id:
+                raise ApiError(
+                    404, "SNAPSHOT_NOT_FOUND", f"测量快照不存在：{snapshot_id}"
+                )
+        else:
+            snapshot = latest_completed_snapshot(session, question_set.id)
+        questions = store.get_questions(session, question_set.id)
+        return build_competitors_response(
+            session,
+            question_set=question_set,
+            snapshot=snapshot,
+            questions=questions,
+        ).model_dump()
 
 
 @router.get(

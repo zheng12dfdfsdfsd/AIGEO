@@ -35,6 +35,29 @@ THIN_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><title>短页面</title></head>
 <body><h1>短页面</h1><p>一句话。</p></body></html>"""
 
+SITE_HOME_HTML = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <title>示例站点首页</title>
+  <meta name="description" content="用于站点级多页爬取的本地样例站点。">
+</head>
+<body>
+  <main>
+    <article>
+      <h1>示例站点首页</h1>
+      <p>这是站点级多页爬取的根页面，包含指向文章页、短页面与被 robots 禁止路径的链接。</p>
+      <h2>页面导航</h2>
+      <ul>
+        <li><a href="/article">文章页</a></li>
+        <li><a href="/thin">短页面</a></li>
+        <li><a href="/blocked">禁止抓取页</a></li>
+        <li><a href="https://example.com/external">外部链接</a></li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>"""
+
 LLMS_TXT = """# 示例站点
 
 > 用于测试的 llms.txt
@@ -61,6 +84,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "text/plain; charset=utf-8",
                 "User-agent: *\nAllow: /\nDisallow: /blocked\n",
             )
+        elif self.path == "/":
+            self._send("text/html; charset=utf-8", SITE_HOME_HTML)
         elif self.path == "/llms.txt":
             self._send("text/plain; charset=utf-8", LLMS_TXT)
         elif self.path == "/sitemap.xml":
@@ -111,6 +136,32 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):  # 客户端超时后主动断开
             pass
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        path = urlsplit(self.path).path
+        if path == "/webhook-ok":
+            self._send("application/json; charset=utf-8", '{"ok": true}')
+        elif path == "/webhook-fail":
+            self.send_response(503)
+            self.end_headers()
+        elif path == "/error":
+            self.send_response(503)
+            self.end_headers()
+        elif path == "/indexnow":
+            self._send("text/plain; charset=utf-8", "OK")
+        elif path == "/baidu":
+            self._send(
+                "application/json; charset=utf-8",
+                '{"success": 2, "remain": 0}',
+            )
+        elif path == "/google":
+            self._send("application/json; charset=utf-8", "{}")
+        else:
+            self.send_response(404)
+            self.end_headers()
 
     def log_message(self, *args) -> None:  # 静默测试日志
         return

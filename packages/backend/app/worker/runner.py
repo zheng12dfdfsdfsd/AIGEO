@@ -12,9 +12,17 @@ import time
 from app.config import Settings, get_settings
 from app.core.logging_setup import configure_logging
 from app.core.pipeline import AuditPipeline
-from app.core.queue import claim_next, heartbeat, recover_stale_jobs, renew_leases
+from app.core.queue import (
+    claim_next,
+    claim_next_site_crawl,
+    heartbeat,
+    recover_stale_jobs,
+    renew_leases,
+)
 from app.db.session import init_db, session_scope
 from app.scheduler.runner import scheduler_loop
+from app.sites.crawler import SiteCrawlRunner
+from app.sites.service import mark_stale_crawls
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +43,11 @@ async def _maintenance(settings: Settings, worker_id: str, stop: asyncio.Event) 
                         settings.worker_job_lease_seconds,
                         settings.worker_max_attempts,
                     )
+                    recovered_crawls = mark_stale_crawls(
+                        session, settings.site_crawl_stale_seconds
+                    )
+                    if recovered_crawls:
+                        logger.warning("接管 %s 个超时站点爬取任务", recovered_crawls)
                     last_recover = now
         except Exception:
             logger.exception("Worker 维护任务失败")
@@ -66,6 +79,26 @@ async def _consumer(
             await asyncio.sleep(settings.worker_poll_interval_seconds)
 
 
+async def _crawl_consumer(settings: Settings, stop: asyncio.Event) -> None:
+    """站点级多页爬取消费者：与诊断任务共享 Worker 进程，独立抢占。"""
+    runner = SiteCrawlRunner(settings)
+    while not stop.is_set():
+        try:
+            with session_scope() as session:
+                crawl_id = claim_next_site_crawl(session)
+            if crawl_id is None:
+                await asyncio.sleep(settings.worker_poll_interval_seconds)
+                continue
+            logger.info("开始执行站点爬取 %s", crawl_id)
+            await runner.execute(crawl_id)
+            logger.info("站点爬取结束 %s", crawl_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("站点爬取循环异常")
+            await asyncio.sleep(settings.worker_poll_interval_seconds)
+
+
 async def run() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -92,6 +125,7 @@ async def run() -> None:
             asyncio.create_task(_consumer(settings, pipeline, worker_id, stop))
             for _ in range(settings.worker_concurrency)
         ],
+        asyncio.create_task(_crawl_consumer(settings, stop)),
     ]
     if settings.scheduler_enabled:
         tasks.append(
