@@ -3646,9 +3646,11 @@ components:
         model:
           type: [string, "null"]
         temperature:
-          type: integer
+          type: [integer, "null"]
+          description: 采样温度；历史数据或非 OpenAI 协议可能为空
         max_tokens:
-          type: integer
+          type: [integer, "null"]
+          description: 最大输出 token；历史数据或非 OpenAI 协议可能为空
         prompt_version:
           type: string
         messages:

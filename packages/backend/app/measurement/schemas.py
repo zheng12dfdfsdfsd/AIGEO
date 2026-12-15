@@ -221,8 +221,10 @@ class RequestMessage(BaseModel):
 class RequestRecord(BaseModel):
     endpoint: str
     model: str | None
-    temperature: int
-    max_tokens: int
+    # 历史数据与 Gemini 等非 OpenAI 协议可能没有顶层 temperature/max_tokens，
+    # 这里允许为空，避免查询旧回答时因校验失败返回 500。
+    temperature: int | None = None
+    max_tokens: int | None = None
     prompt_version: str
     messages: list[RequestMessage]
     # 网页版会话的溯源字段（API 平台为 null）

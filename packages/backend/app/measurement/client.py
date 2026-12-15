@@ -186,11 +186,19 @@ class PlatformCaller:
 
     @staticmethod
     def _request_record(platform: ChatPlatform, payload: dict[str, Any]) -> dict[str, Any]:
+        if platform.name == "gemini":
+            generation = payload.get("generationConfig")
+            generation = generation if isinstance(generation, dict) else {}
+            temperature = generation.get("temperature")
+            max_tokens = generation.get("maxOutputTokens")
+        else:
+            temperature = payload.get("temperature")
+            max_tokens = payload.get("max_tokens")
         return {
             "endpoint": redact_url(platform.endpoint_url),
             "model": payload.get("model"),
-            "temperature": payload.get("temperature"),
-            "max_tokens": payload.get("max_tokens"),
+            "temperature": temperature,
+            "max_tokens": max_tokens,
             "prompt_version": ASK_PROMPT_VERSION,
             "messages": payload.get("messages", []),
         }

@@ -99,8 +99,8 @@
 | `ALERT_DELIVERY_TIMEOUT_SECONDS` / `_MAX_ATTEMPTS` / `_RETRY_BASE_SECONDS` / `_RETRY_MAX_SECONDS` | `10` / `3` / `2` / `60` | 单次投递超时与指数退避重试 |
 | `ALERT_DELIVERY_DEDUP_SECONDS` / `_CLAIM_SECONDS` | `300` / `60` | 同告警同渠道去重窗口、投递认领租约 |
 | `ALERT_SIGNATURE_TOLERANCE_SECONDS` | `300` | Webhook 签名时间窗（防重放） |
-| `GEO_GEMINI_API_KEY` / `GEO_GEMINI_MODEL` | 空 / `gemini-2.0-flash` | Gemini 测量适配器；缺 Key 时该平台标记未配置 |
-| `GEO_CHATGPT_API_KEY` / `GEO_CHATGPT_MODEL` | 空 / `gpt-4o-mini` | ChatGPT 测量适配器；缺 Key 时该平台标记未配置 |
+| `GEO_GEMINI_API_KEY` / `GEO_GEMINI_BASE_URL` / `GEO_GEMINI_MODEL` | 空 / 官方地址 / `gemini-2.5-flash` | Gemini 测量适配器；模型仅为示例默认值，可按账号可用型号覆盖；缺 Key 时标记未配置 |
+| `GEO_CHATGPT_API_KEY` / `GEO_CHATGPT_BASE_URL` / `GEO_CHATGPT_MODEL` | 空 / 官方地址 / `gpt-4.1-mini` | ChatGPT 测量适配器；模型仅为示例默认值，可按账号可用型号覆盖；缺 Key 时标记未配置 |
 
 #### 1.6.3 迁移 0010
 

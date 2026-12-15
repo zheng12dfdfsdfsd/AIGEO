@@ -126,6 +126,14 @@ class Settings(BaseSettings):
     geo_openai_compatible_api_key: str = ""
     geo_openai_compatible_base_url: str = ""
     geo_openai_compatible_model: str = ""
+    # Gemini / ChatGPT 专用适配器：与其它平台一样进入统一配置源，
+    # 这样 .env 中的 Key/BaseURL/Model 不必依赖进程环境变量也能生效。
+    geo_gemini_api_key: str = ""
+    geo_gemini_base_url: str = ""
+    geo_gemini_model: str = "gemini-2.5-flash"
+    geo_chatgpt_api_key: str = ""
+    geo_chatgpt_base_url: str = ""
+    geo_chatgpt_model: str = "gpt-4.1-mini"
 
     geo_measurement_platforms: str = ""
     geo_measurement_max_concurrency: int = Field(

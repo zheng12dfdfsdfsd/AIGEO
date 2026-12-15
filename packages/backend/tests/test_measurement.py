@@ -661,6 +661,74 @@ def test_api_real_call_full_chain(client, mock_ai, monkeypatch) -> None:
     }
 
 
+def test_gemini_answer_persists_and_answer_queries_return_200(
+    client, monkeypatch
+) -> None:
+    class GeminiHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            payload = {
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": OK_ANSWER}]},
+                        "citationMetadata": {
+                            "citationSources": [{"uri": item} for item in CITATIONS]
+                        },
+                    }
+                ],
+                "modelVersion": "gemini-2.5-flash",
+            }
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), GeminiHandler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        monkeypatch.setenv("GEO_MEASUREMENT_PLATFORMS", "gemini")
+        monkeypatch.setenv("GEO_MEASUREMENT_MIN_INTERVAL_SECONDS", "0")
+        monkeypatch.setenv("GEO_MEASUREMENT_TIMEOUT_SECONDS", "1")
+        monkeypatch.setenv("GEO_MEASUREMENT_MAX_ATTEMPTS", "1")
+        monkeypatch.setenv("GEO_GEMINI_API_KEY", "gemini-test-key")
+        monkeypatch.setenv("GEO_GEMINI_MODEL", "gemini-2.5-flash")
+        monkeypatch.setenv("GEO_GEMINI_BASE_URL", f"http://{host}:{port}")
+
+        question_set_id = _create_question_set(client)
+        created = client.post(
+            f"/api/v1/measurement/question-sets/{question_set_id}/runs",
+            json={"platforms": ["gemini"], "label": "gemini"},
+        )
+        assert created.status_code == 202, created.text
+        snapshot_id = created.json()["id"]
+
+        detail = client.get(f"/api/v1/measurement/snapshots/{snapshot_id}")
+        assert detail.status_code == 200
+        assert detail.json()["status"] == "succeeded"
+
+        answers = client.get(
+            "/api/v1/measurement/answers",
+            params={"question_set_id": question_set_id, "platform": "gemini"},
+        )
+        assert answers.status_code == 200, answers.text
+        assert answers.json()["total"] == 2
+        request = answers.json()["items"][0]["request"]
+        assert request["temperature"] == 0
+        assert request["max_tokens"] == 900
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
 def test_api_without_key_never_creates_results(client, monkeypatch) -> None:
     monkeypatch.delenv("GEO_MEASUREMENT_PLATFORMS", raising=False)
     monkeypatch.delenv("GEO_PLATFORM", raising=False)
