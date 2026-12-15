@@ -28,8 +28,8 @@ info:
       （zip + manifest，含 sha256），前端无需自行拼 Blob；
     - 契约守卫：`test_contract.py` 断言 `app.openapi()` 的 operation 集合与契约完全相等；
     - 新增表：alert_channels / alert_deliveries / static_artifacts，并扩展
-      site_crawls / site_pages（迁移 20261215_0010）；本版本只落契约与数据模型，
-      路由与 Worker 由下一阶段实现（应用内仅注册 501 占位，保证 operation 集合一致）。
+      site_crawls / site_pages（迁移 20261215_0010）；本版本路由、Worker 与前端
+      全部落地，不再保留 501 占位实现。
 
     1.5.2 变更（fix/backend-polish，仅新增，不改既有字段）：
     - 新增 `GET /sites/{id}/crawls/{crawlId}`：返回爬取任务状态，`POST /sites/{id}/crawl`

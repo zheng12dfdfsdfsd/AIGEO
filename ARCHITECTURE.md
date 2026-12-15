@@ -1,6 +1,6 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.9.0 契约冻结（整站递归爬取、告警外发、静态预生成、趋势与打包下载）
+> 状态：v2.0.0 全栈可用（整站递归爬取、告警外发、静态预生成、可见度趋势与收录打包全部落地）
 > 契约版本：API `v1` / OpenAPI `1.6.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
@@ -42,9 +42,8 @@
 
 - 真实平台调用需要 Key，默认只跑本地规则；
 - 账号体系（单租户、可选 API Token 鉴权）；
-- 静态预生成与 Cache 层（README §4 Layer 3）的产物托管与 CDN 回源；
-- 多 Worker 下的分布式限速与分布式调度；
-- 1.6.0 新增能力的业务路由与 Worker：目前只有契约、数据模型与 501 占位端点。
+- 静态产物的托管与 CDN 回源（产物生成与下载已可用，托管层未做）；
+- 多 Worker 下的分布式限速与分布式调度。
 
 ### 1.5 v1.6 → v1.8 已落范围（契约 + 数据模型 + 业务实现 + 联调收口）
 
@@ -64,17 +63,80 @@
 
 端点、字段与错误码以 `contracts/openapi.yaml` 1.6.0 为准（54 个路径 / 176 个 schema）。
 
-### 1.6 v1.9 冻结范围（契约 1.6.0 / 迁移 0010）
+### 1.6 v2.0 落地范围（契约 1.6.0 / 迁移 0010）
 
-延续「契约先行」，本阶段只冻结契约、数据模型与迁移，不写业务路由与 Worker（应用内为每个新端点注册 501 占位，保证 `app.openapi()` 的 operation 集合与契约完全一致）：
+1.6.0 契约先于 v1.9 冻结，v2.0 把对应能力全部落地：路由、Worker/后台任务、前端入口与 E2E 断言一起交付。
+`app/api/routes/contract_placeholders.py` 已删除，应用内不再有任何 501 占位——任何一个 1.6.0 operation 被调用都必须给出真实业务结果或结构化错误。
 
-| 能力 | 契约要点 | 数据模型 | 语义与边界 |
-|---|---|---|---|
-| 整站递归爬取 | `SiteCrawlRequest` 增加 `mode`（shallow/full）、`respect_sitemap`、`include_patterns`、`exclude_patterns`、`rate_limit_per_host`；`max_depth` ≤10、`max_urls` ≤20000；`SiteCrawlSummary` 增加 `mode`、`sitemap_urls`、`skipped_reasons`、`unchanged`、`rate_limited_until` | `site_crawls` 增加参数、游标 `cursor` 与统计桶；`site_pages` 增加 `depth`/`lastmod`/`etag`/`http_last_modified`/`content_sha256`/`http_status` | 发现顺序：robots 的 sitemap → sitemapindex 递归 → 页面链接广度优先；同源、去重、逐 URL 判 robots；`lastmod` 记到页面；ETag/Last-Modified 命中则跳过并计入 `unchanged`；`cursor` 落库支持 Worker 重启续爬；`rate_limited_until` 表示限速截止时间 |
-| 告警外发 | `/alert-channels` 创建/列表、`/alert-channels/{id}` 更新/删除、`/test` 测试投递、`/alerts/{id}/deliveries` 投递记录 | `alert_channels`（JSON 配置 + 密封凭据 + 指纹）、`alert_deliveries`（尝试次数、HTTP/SMTP 错误、下次重试、去重键） | 邮件密码与 webhook secret 用 Fernet 密封，接口只回显 `secret_configured` 与 `secret_fingerprint`；失败指数退避重试（默认 3 次）；同一告警同一渠道 5 分钟去重（`dedup_key` 唯一索引兜底）；webhook 带 `X-GEO-Signature`（HMAC-SHA256，时间戳参与）；外发地址做私网/回环拦截，白名单可配置 |
-| 静态预生成 | `POST /sites/{id}/static-generate`（202）、`GET /sites/{id}/artifacts`、`GET /artifacts/{id}`、`GET /artifacts/{id}/download`（zip） | `static_artifacts`（版本、manifest、文件清单、差异摘要、上一版本指针） | 产物含 llms.txt、robots 建议、sitemap.xml、每页 JSON-LD 与 Markdown 镜像、manifest.json（每文件 sha256 / 生成时间 / 来源页面）；下载按 manifest 逐文件校验；重生成保留历史版本与差异摘要；cron 复用 `scheduled_tasks` 的 `static_generation` 类型 |
-| 趋势与打包 | `GET /measurement/question-sets/{id}/trend`、`GET /indexing/artifacts/download` | 无新表（前者用快照派生，后者现场生成） | 趋势按快照时间序列返回 mention_rate/citation_rate/visibility/avg_rank/questions_count；打包接口一次返回三类收录文件的 zip 与 manifest |
-| 契约守卫 | `MeasurementPlatform` 枚举补 `gemini`/`chatgpt`；`RewriteDetail` 补 `llm_model`/`llm_elapsed_ms` | 无 | `test_contract.py` 断言 `app.openapi()` 的 operation 集合与契约完全相等，缺一个或多一个都失败 |
+| 能力 | 端点 | 实现落点 | 数据模型 | 失败与降级 |
+|---|---|---|---|---|
+| 整站递归爬取 | `POST /sites/{id}/crawl`、`GET /sites/{id}/crawls/{crawlId}` | `app/sites/crawler.py`（发现 + 抓取循环）、`app/sites/service.py`（任务与游标）、Worker `site_crawl` handler | `site_crawls` 增加 `mode`/规则参数/`cursor`/`sitemap_urls`/`skipped_reasons`/`unchanged`/`rate_limited_until`；`site_pages` 增加 `depth`/`lastmod`/`etag`/`http_last_modified`/`content_sha256`/`http_status` | 单页失败只记 `skipped_reasons.http_error` 或页面 `failed`，不中断整站；robots 禁止不入队；超上限/跨域/重复分别计入 `limit`/`offsite`/`duplicate`；Worker 崩溃后按 `site_crawl_stale_seconds` 回收任务 |
+| 告警外发 | `/alert-channels`（创建/列表/更新/删除）、`/alert-channels/{id}/test`、`/alerts/{id}/deliveries` | `app/alerts/delivery.py`（邮件/Webhook 投递）、`delivery_service.py`（渠道、投递记录、去重与重试）、`app/alerts/router.py` | `alert_channels`（JSON 配置 + Fernet 密封凭据 + 指纹）、`alert_deliveries`（尝试次数、HTTP/SMTP 错误、`next_retry_at`、`dedup_key`） | 无凭据时不发送、只提示；目标命中私网/回环且不在白名单返回 422 `DELIVERY_TARGET_BLOCKED`；失败指数退避（默认 3 次）；同一告警同一渠道 5 分钟去重记 `skipped`，不静默丢弃 |
+| 静态预生成 | `POST /sites/{id}/static-generate`（202）、`GET /sites/{id}/artifacts`、`GET /artifacts/{id}`、`GET /artifacts/{id}/download`（zip） | `app/artifacts/service.py`（渲染、落盘、版本、差异摘要）、`archive.py`（zip 与 sha256 校验）、定时任务 `static_generation` handler | `static_artifacts`（版本、manifest、文件清单、差异摘要、上一版本指针，`uq_static_artifacts_site_version`） | 无已抓取页面或已有生成中任务返回 409 `STATIC_GENERATION_FAILED`；未就绪下载返回 409 `ARTIFACT_NOT_READY`；单页实时抓取失败回退到抓取元数据生成 Markdown/JSON-LD，产物仍可出包 |
+
+派生能力（无新表）：
+
+- 可见度趋势 `GET /measurement/question-sets/{id}/trend`：由既有快照派生时间序列，返回 `mention_rate`/`citation_rate`/`visibility`/`avg_rank`/`questions_count`，口径与 §9 一致，不额外调用平台；
+- 收录打包 `GET /indexing/artifacts/download`：一次返回 llms.txt / sitemap.xml / robots.txt 的 zip 与 manifest（含 sha256）；
+- 平台与改写补充：`MeasurementPlatform` 增加 `gemini`/`chatgpt` 专用适配器（无 Key 时仍按未配置处理），`RewriteDetail` 补 `llm_model`/`llm_elapsed_ms` 便于观测 LLM 改写。
+
+#### 1.6.1 部署前置
+
+1. **必须配置 `GEO_URL_SEAL_KEY`**：`docker-compose.yml` 用 `${GEO_URL_SEAL_KEY:?...}` 强制注入，缺失时 `docker compose up` 直接失败；非 `local`/`test`/`development` 环境下 `Settings` 校验同样直接启动失败（见 §12）。API 与 Worker 必须使用同一密钥，否则已落库的可执行地址无法解密。
+2. **持久化目录**：`published_data`（改写发布导出）与 `artifacts_data`（静态产物包）必须挂载持久卷；容器重建后产物 zip 仍可从 `/artifacts/{id}/download` 取回。
+3. **数据库**：PostgreSQL 由 `db` 服务提供，`migrate` 一次性任务先升到 `0010`，`api` 健康检查通过后 `web` 才启动；SQLite 仅用于本地与 E2E。
+4. **无外部依赖**：不依赖任何付费 SaaS；不配置任何 AI/平台 Key 时，诊断、改写、测量、告警全部走本地规则或明确降级，链路仍可跑通并出报告。
+
+#### 1.6.2 环境变量（v2.0 新增或调整）
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `GEO_URL_SEAL_KEY` | 空（非本地环境必填） | 可执行地址与渠道凭据的加密密钥，API/Worker 必须一致 |
+| `ARTIFACTS_DIR` | `./data/artifacts` | 静态产物包落盘根目录（按 `站点/版本` 分目录），取代已删除的 `STATIC_ARTIFACTS_DIR` |
+| `PUBLISH_ALLOWED_DIR` | `./data/published` | 改写发布文件导出的唯一允许目录 |
+| `SITE_CRAWL_CURSOR_PERSIST_EVERY` | `20` | 递归爬取每处理多少个 URL 落一次断点游标（1–1000） |
+| `ALERT_DELIVERY_TARGET_ALLOWLIST` | 空 | 外发目标白名单（逗号分隔主机名/IP），默认拦截私网与回环 |
+| `ALERT_DELIVERY_TIMEOUT_SECONDS` / `_MAX_ATTEMPTS` / `_RETRY_BASE_SECONDS` / `_RETRY_MAX_SECONDS` | `10` / `3` / `2` / `60` | 单次投递超时与指数退避重试 |
+| `ALERT_DELIVERY_DEDUP_SECONDS` / `_CLAIM_SECONDS` | `300` / `60` | 同告警同渠道去重窗口、投递认领租约 |
+| `ALERT_SIGNATURE_TOLERANCE_SECONDS` | `300` | Webhook 签名时间窗（防重放） |
+| `GEO_GEMINI_API_KEY` / `GEO_GEMINI_MODEL` | 空 / `gemini-2.0-flash` | Gemini 测量适配器；缺 Key 时该平台标记未配置 |
+| `GEO_CHATGPT_API_KEY` / `GEO_CHATGPT_MODEL` | 空 / `gpt-4o-mini` | ChatGPT 测量适配器；缺 Key 时该平台标记未配置 |
+
+#### 1.6.3 迁移 0010
+
+`20261215_0010_platform_v2`：新建 `alert_channels`（`uq_alert_channels_name`）、`alert_deliveries`（`uq_alert_deliveries_dedup`）、`static_artifacts`（`uq_static_artifacts_site_version`），并扩展 `site_crawls`（10 列）与 `site_pages`（6 列）。迁移链：`0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010`。
+
+已实测的证据：
+
+| 场景 | 结果 |
+|---|---|
+| 空库 `upgrade_to_head` | 版本 `20261215_0010`，3 张新表、16 个新列、3 个唯一约束与爬取状态索引全部就位 |
+| 连续执行 3 次 `upgrade_to_head` | 版本不变、无重复建表，幂等 |
+| `0009` 旧库升级 | 增量落地同一批表/列/约束，既有数据不动 |
+| 回滚 `0010 → 0009` | 3 张新表与 16 个新列全部撤销 |
+| 回滚后再次升级 | 回到 `0010`，往返可重复 |
+
+#### 1.6.4 能力矩阵现状（v2.0.0）
+
+| 能力 | 后端 | 前端 | E2E | 说明 |
+|---|---|---|---|---|
+| 单 URL 诊断（含 AI 降级） | 已实现 | 已实现 | 已覆盖 | 无 Key 走本地规则，`ai.degraded` 可见 |
+| 批量诊断与失败重试 | 已实现 | 已实现 | 已覆盖 | 逐条 rejected，任务租约防并发 |
+| 趋势分析（诊断聚合） | 已实现 | 已实现 | 已覆盖 | 同站点两次诊断的分数/问题数变化 |
+| 收录生成 / 校验 / 复检历史 | 已实现 | 已实现 | 已覆盖 | 三类文件 + JSON-LD |
+| 收录打包下载 | 已实现 | 已实现 | 已覆盖 | zip + manifest sha256 |
+| 索引提交（IndexNow/百度/Google） | 已实现 | 已实现 | 已覆盖 | 无凭据 409，不落空记录 |
+| 改写（抽取式 / LLM 回落）与发布 | 已实现 | 已实现 | 已覆盖 | 无 Key `engine=extraction` |
+| 问题集 / 快照 / 矩阵 / 人工粘贴 / 竞品 | 已实现 | 已实现 | 已覆盖 | 六视图 + 竞品对比 |
+| 可见度趋势（快照派生） | 已实现 | 已实现 | 已覆盖 | 指标与快照逐点对齐接口 |
+| 站点管理 / 浅层抓取 / 概览 | 已实现 | 已实现 | 已覆盖 | 重复抓取 409 |
+| 整站递归爬取（sitemap/增量/断点） | 已实现 | 已实现 | 已覆盖 | 配置项、跳过原因、未变更数可断言 |
+| 静态预生成与 zip 下载 | 已实现 | 已实现 | 已覆盖 | 版本、差异摘要、sha256 校验 |
+| 告警规则与已读 | 已实现 | 已实现 | 已覆盖 | 分数/收录/可见性变化 |
+| 告警外发（邮件 / Webhook） | 已实现 | 已实现 | 已覆盖 | 真实投递 + 签名校验 |
+| 定时任务（复检 / 监测 / 静态再生成） | 已实现 | 已实现 | 已覆盖 | 三项 kind 全可用 |
+| 运维队列指标与密钥轮换 | 已实现 | 已实现 | 已覆盖 | 指标与 `/metrics/queue` 对齐 |
+| 501 占位 | 已删除 | — | — | 扫描结果 0 处残留 |
 
 ---
 
@@ -173,22 +235,24 @@ AIGEO/
 ├── scripts/validate_contract.py  # 契约校验（CI 共用）
 ├── .github/workflows/ci.yml      # 后端 / 前端 / 契约 / E2E 四 job
 ├── e2e/                          # Playwright 端到端（测试同学）
-│   ├── support/stack.mjs         # 一条命令起临时 SQLite + API + Worker + Vite + 样本站
+│   ├── support/stack.mjs         # 一条命令起临时 SQLite + API + Worker + Vite + 样本站 + 告警接收端
 │   ├── fixtures/site/            # 静态样本站（robots/sitemap/llms.txt/页面）
-│   └── tests/                    # 九个 spec：控制台/批量/趋势/收录/调度/告警/测量/响应式/待接入
+│   └── tests/                    # 十七个 spec：控制台/批量/趋势/收录/调度/告警/测量/响应式/站点/改写/索引提交/竞品/产物/告警渠道/可见度趋势/失败重试/运维
 ├── packages/backend/             # 后端包（后端同学）
 │   ├── app/api/                  # HTTP 路由、错误映射、健康检查
 │   ├── app/schemas/              # Pydantic 契约模型
 │   ├── app/core/                 # 用例编排：pipeline / queue / 序列化 / URL
 │   ├── app/crawler/              # 抓取、robots、限速、解析
 │   ├── app/geo/                  # 算法包：text / features / rules / methods / pwc / optimize（算法同学）
-│   ├── app/platforms/            # 多平台适配器与评分降级（算法/后端共管）
-│   ├── app/indexing/             # 收录文件生成/校验、JSON-LD、索引提交引擎
-│   ├── app/sites/                # 站点模型、站点级多页爬取与聚合
+│   ├── app/platforms/            # 多平台适配器（含 gemini/chatgpt）与评分降级（算法/后端共管）
+│   ├── app/indexing/             # 收录文件生成/校验、JSON-LD、索引提交引擎、打包下载
+│   ├── app/sites/                # 站点模型、浅层与整站递归爬取、聚合
 │   ├── app/rewrites/             # 改写生成（抽取式/LLM 回落）、导出与发布
-│   ├── app/artifacts/            # 静态产物包模型（1.6.0 契约，生成待实现）
+│   ├── app/artifacts/            # 静态产物包：生成、版本、差异、sha256 校验与 zip
+│   ├── app/alerts/               # 变化告警规则、渠道管理、投递（邮件/Webhook）与重试
+│   ├── app/measurement/          # 问题集、快照、趋势、报告矩阵与竞品
 │   ├── app/admin/                # URL 密封密钥轮换
-│   ├── app/worker/               # 队列消费进程
+│   ├── app/worker/               # 队列消费进程（诊断/爬取/发布/告警投递/调度）
 │   ├── app/db/ + alembic/        # 模型与迁移
 │   ├── eval/                     # 21 条改写评测集与报告
 │   └── tests/                    # 单测 + 集成 + 契约一致性（测试同学）
@@ -213,7 +277,7 @@ AIGEO/
 | 包/目录 | 负责人 | 变更约束 |
 |---|---|---|
 | `contracts/`、`ARCHITECTURE.md`、compose、CI | 架构师 | 破坏性变更需评审并升版本 |
-| `app/api`、`core`、`crawler`、`db`、`worker`、`indexing`、`sites`、`rewrites`、`admin` | 后端 | 不得改契约字段语义 |
+| `app/api`、`core`、`crawler`、`db`、`worker`、`indexing`、`sites`、`rewrites`、`artifacts`、`alerts`、`measurement`、`admin` | 后端 | 不得改契约字段语义 |
 | `app/geo`、`app/platforms` | 算法 | 纯函数/适配器；输出必须满足 `ScoringInfo` 契约 |
 | `packages/frontend` | 前端 | 只消费契约，不改后端 |
 | `tests/`、`e2e/` | 测试 | 以契约与 README 规则为断言依据 |
@@ -269,7 +333,7 @@ AIGEO/
 上图中的诊断、引用抽取与 PWC、竞品对比、优化建议、改写草稿、人工审核、发布、收录检查、排名监测与告警均已落地；
 站点级多页爬取（`/sites/{id}/crawl`）负责把单页诊断扩展为整站清单，索引提交（`/indexing/submit`）负责把收录文件推给搜索引擎。
 
-### 6.3 已冻结：整站递归爬取（v1.9 契约，Worker 待实现）
+### 6.3 已实现：整站递归爬取（v2.0）
 
 ```
 POST /sites/{id}/crawl {mode: full, respect_sitemap: true, ...}
@@ -301,7 +365,8 @@ robots.txt ──▶ Sitemap: 列表 ──▶ sitemapindex 递归展开（限�
 - **跳过分桶**：`skipped_reasons` 固定键 `robots` / `non_html` / `limit` / `duplicate` / `offsite` / `http_error`，与 `skipped` 总数一致；
 - **增量**：`ETag` / `Last-Modified` 条件请求与 `content_sha256` 二次比对，未变更页面只更新 `last_crawled_at` 并计入 `unchanged`；
 - **断点续爬**：`cursor` 只存游标与剩余 frontier 摘要，不存页面正文；续爬以 `site_pages` 已抓取状态为准，已完成的页面不会重复抓取；
-- **限速**：`rate_limit_per_host` 控制单主机并发与间隔，触发上限时写 `rate_limited_until`，前端据此展示“等待限速解除”。
+- **限速**：`rate_limit_per_host` 控制单主机并发与间隔，触发上限时写 `rate_limited_until`，前端据此展示“等待限速解除”；
+- **增量边界（已知）**：命中条件请求（304 或 sha256 未变）的页面只更新 `last_crawled_at` 并计入 `unchanged`，不会再次解析其外链，因此「只被未变更页面链接到的新页面」要等该页内容变化或下一次全量抓取才会被发现；sitemap 是增量抓取的主要发现来源。
 
 ---
 
@@ -507,10 +572,10 @@ robots.txt ──▶ Sitemap: 列表 ──▶ sitemapindex 递归展开（限�
 `url_seal_rotations` 增加部分唯一索引 `uq_url_seal_rotations_active`（`status='running'` 至多一条），
 由数据库挡住多进程并发轮换；`site_crawls` 的 `uq_site_crawls_active` 同理约束同一站点只允许一个活跃爬取。
 
-0010（v1.9）同样只增：`site_crawls` 增加递归参数、`cursor`、统计桶与 `rate_limited_until`；
+0010（v2.0）同样只增：`site_crawls` 增加递归参数、`cursor`、统计桶与 `rate_limited_until`；
 `site_pages` 增加深度、`lastmod` 与增量缓存列；新建 `alert_channels` / `alert_deliveries` /
 `static_artifacts`（含名字/去重键唯一索引与 `site_id + version` 唯一约束）。
-0010 的 downgrade 会完整撤销上述表与列，空库、`0009` 旧库升到 `0010` 与重复执行均已实测幂等。
+0010 的 downgrade 会完整撤销上述表与列；空库、`0009` 旧库升到 `0010`、重复执行与回滚到 `0009` 均已实测。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
 
@@ -674,7 +739,8 @@ make e2e         # 一条命令起 API + Worker + 前端 + 静态样本站跑端
 
 `make e2e` 由 `playwright.config.ts` 的 `webServer` 拉起 `e2e/support/stack.mjs`：临时 SQLite
 （`e2e/.tmp/web-e2e.db`）→ `app.db.init` 迁移 → API（默认 18321）→ Worker → Vite（18322）
-→ 静态样本站（18323）；另起一个**无凭据 API**（18324）验证索引提交/平台未配置的降级分支。
+→ 静态样本站（18323）；另起**无凭据 API**（18324）验证索引提交/平台未配置的降级分支，
+以及**告警 Webhook 接收端**（18325，`ALERT_DELIVERY_TARGET_ALLOWLIST=127.0.0.1,localhost`）。
 就绪后把地址写入 `e2e/.tmp/run.json`，用例只读该文件、不硬编码端口，结束后统一回收子进程。
 失败保留 trace、截图与运行栈日志（`e2e/.tmp/logs`）。无外网时可用 `E2E_CHROMIUM_PATH` 指向系统 Chrome，
 CI 不设置该变量、使用 Playwright 自带 Chromium。
@@ -695,11 +761,11 @@ CI 不设置该变量、使用 Playwright 自带 Chromium。
 - 竞品对比中同一品牌的名称与别名重叠时只计一次（如「竞品科技」不再额外计「竞品」）；
 - 带签名参数的地址在接口响应里显示 `[REDACTED]`，数据库与日志保持编码形式，无敏感参数的 URL 不变；
 - `POST /admin/url-seal/rotate` 返回影响/失败条数，并发第二次轮换被唯一索引挡住返回 409；
-- 所有测试通过，契约校验通过，`make e2e` 40 条全部通过（skip 门禁为 0）。
-- 1.6.0 契约冻结项（路由与 Worker 落地后逐条验收）：`mode=full` 时发现顺序为 robots sitemap → sitemapindex 递归 → 页面 BFS，深度与 URL 数不超上限，跨域与外链记入 `skipped_reasons`；重复提交同一站点返回 `CRAWL_ALREADY_RUNNING`；Worker 重启后从 `cursor` 续爬且不重抓已完成页面；ETag 命中计入 `unchanged`；触发限速时 `rate_limited_until` 非空。
-- 1.6.0 契约冻结项：创建 email/webhook 渠道后响应不含明文密码/secret，只给 `secret_configured=true` 与指纹；`POST /alert-channels/{id}/test` 对私网地址返回 422 `DELIVERY_TARGET_BLOCKED`；`GET /alerts/{id}/deliveries` 能看到成功与彻底失败两种留痕以及 `next_retry_at`。
-- 1.6.0 契约冻结项：`POST /sites/{id}/static-generate` 返回 202，产物就绪后 `/artifacts/{id}/download` 的 zip 与 `manifest.json` 的 sha256 一致；未就绪时下载返回 409 `ARTIFACT_NOT_READY`；`/measurement/question-sets/{id}/trend` 的点数与快照数一致且按时间正序。
-- 1.6.0 契约守卫：`pytest tests/test_contract.py` 中 `test_app_operations_match_contract_exactly` 通过（缺一个或多一个 operation 都会失败）。
+- 所有测试通过，契约校验通过，`make e2e` 全部用例通过（skip 门禁为 0）。
+- 整站递归爬取：`mode=full` 时发现顺序为 robots sitemap → sitemapindex 递归 → 页面 BFS，深度与 URL 数不超上限，跨域与外链记入 `skipped_reasons`；重复提交同一站点返回 409 `CRAWL_ALREADY_RUNNING`；Worker 重启后从 `cursor` 续爬且不重抓已完成页面；ETag 命中计入 `unchanged`；触发限速时 `rate_limited_until` 非空。E2E 用排除规则制造跳过原因、用二次抓取验证 `unchanged > 0`，并把页面清单与 `/overview` 逐行逐值对比接口。
+- 告警外发：创建 email/webhook 渠道后响应不含明文密码/secret，只给 `secret_configured=true` 与指纹；`POST /alert-channels/{id}/test` 对私网地址返回 422 `DELIVERY_TARGET_BLOCKED`（白名单外）；`GET /alerts/{id}/deliveries` 能看到成功与彻底失败两种留痕以及 `next_retry_at`。E2E 用本地接收端验证真实投递、`X-GEO-Signature` 与自定义请求头。
+- 静态预生成：`POST /sites/{id}/static-generate` 返回 202，产物就绪后 `/artifacts/{id}/download` 的 zip 与 `manifest.json` 的 sha256 一致；未就绪时下载返回 409 `ARTIFACT_NOT_READY`；`/measurement/question-sets/{id}/trend` 的点数与快照数一致且按时间正序。E2E 校验两版产物、差异摘要、zip 字节与响应头 sha256。
+- 契约守卫：`pytest tests/test_contract.py` 中 `test_app_operations_match_contract_exactly` 通过（缺一个或多一个 operation 都会失败）；501 占位扫描为 0。
 
 ---
 
@@ -710,7 +776,7 @@ CI 不设置该变量、使用 Playwright 自带 Chromium。
 | backend | Python 3.12；`ruff check`；`pytest`（解析、规则、URL、robots/抓取、队列、API 垂直链路、站点/改写/索引提交/竞品/轮换、CORS、脱敏展示、PWC 去重、1.6.0 契约与迁移、契约守卫），以实际运行结果为准 |
 | frontend | Node 22；`npm ci`；`tsc --noEmit` + `vite build` |
 | contract | `openapi-spec-validator` 校验 `contracts/openapi.yaml`（54 路径 / 176 schema） |
-| e2e | `needs: [backend, frontend, contract]`；安装后端与前端依赖 + Chromium；`npm run e2e` 起 API + Worker + 前端 + 静态样本站 + 无凭据 API 跑 Playwright（40 条全过）；`node e2e/support/check-skips.mjs` 读取 JUnit，存在任何 skipped 即失败；失败上传 `e2e/report` 与 `e2e/.tmp/logs` |
+| e2e | `needs: [backend, frontend, contract]`；安装后端与前端依赖 + Chromium；`npm run e2e` 起 API + Worker + 前端 + 静态样本站 + 无凭据 API + 告警接收端跑 Playwright（46 条全过）；`node e2e/support/check-skips.mjs` 读取 JUnit，存在任何 skipped 即失败；失败上传 `e2e/report` 与 `e2e/.tmp/logs` |
 
 quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全部通过后才跑 E2E，避免用端到端掩盖静态或单测问题；E2E 之后再用 `check-skips` 堵住「用 skip 冒充通过」。
 
@@ -730,22 +796,22 @@ quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全�
 
 依赖关系：P2 依赖 P1 的站点模型；P3 依赖 P2 的可见度指标；P4 依赖 P2/P3 的数据结构。
 
-当前进度（feat/platform-v2 分支，v1.9.0）：P1–P4 的平台能力已实现；P5 的静态预生成、递归爬取与告警外发已冻结契约与数据模型，业务实现待下一阶段。
+当前进度（`final` / `main`，v2.0.0）：P1–P5 的平台能力全部实现，含静态预生成与告警外发。
 
-- P1：生成与校验（`/indexing/generate`、`/indexing/validate`）、JSON-LD 生成、sitemap 同源抓取、收录复检与历史、索引提交（`/indexing/submit`、`/indexing/submissions`）均已可用；1.6.0 增加三类收录文件打包下载契约；
-- P2：五种平台适配器 + 本地降级、引用抽取与 PWC（含重叠术语去重）、问题集/快照/报告矩阵/人工粘贴、竞品对比（`/competitors`）与前端测量页面均可用；1.6.0 增加 `gemini`/`chatgpt` 专用适配器平台名与可见度趋势接口；
-- P3：规则式改写管线与 LLM 改写回落、diff / 逐规则 Δ / 复评分、审核、三种导出与 webhook/文件发布全部可用；1.6.0 把已采集的 `llm_model`/`llm_elapsed_ms` 补进 `RewriteDetail`；
-- P4：站点级多页爬取（可查询爬取任务）、聚合概览、定时任务、告警已闭环；1.6.0 冻结整站递归爬取（sitemap 递归、增量缓存、断点续爬）与告警外发（邮件/webhook）契约；
-- P5：Alembic 迁移至 `0010`，CI 含后端/前端/契约/E2E 四道门禁且 E2E 禁止 skip；静态产物包契约已冻结，产物托管与分布式限速未做。
+- P1：生成与校验（`/indexing/generate`、`/indexing/validate`）、JSON-LD 生成、sitemap 同源抓取、收录复检与历史、索引提交（`/indexing/submit`、`/indexing/submissions`）、三类收录文件打包下载均可用；
+- P2：五种平台适配器 + 本地降级、引用抽取与 PWC（含重叠术语去重）、问题集/快照/报告矩阵/人工粘贴、竞品对比、可见度趋势与前端测量页面均可用；`gemini`/`chatgpt` 已有专用适配器；
+- P3：规则式改写管线与 LLM 改写回落、diff / 逐规则 Δ / 复评分、审核、三种导出与 webhook/文件发布全部可用；`RewriteDetail` 回显 `llm_model`/`llm_elapsed_ms`；
+- P4：站点级多页与整站递归爬取（sitemap 递归、增量缓存、断点续爬）、聚合概览、定时任务、告警规则与告警外发（邮件/webhook，含签名、去重与重试）已闭环；
+- P5：Alembic 迁移至 `0010`，CI 含后端/前端/契约/E2E 四道门禁且 E2E 禁止 skip；静态产物包生成、版本差异与 zip 下载已落地；产物托管与分布式限速未做。
 
 ---
 
 ## 16. 分工与契约边界
 
-- **后端**：维护 1.5.2 全部路由（`/sites` 全套含 `DELETE` 与爬取任务查询、`/rewrites` 生成/审核/导出/发布、`/indexing/submit`、`/competitors`、`/admin/url-seal/rotate`）与后台任务（站点爬取、发布、轮换）；下一阶段实现 1.6.0 的递归爬取、告警外发、静态产物与趋势/打包路由，并删除 `contract_placeholders.py` 中对应占位；不得修改 `ScoringInfo` 语义。
-- **前端**：维护站点清单/详情/概览与创建入口、改写列表/创建/审核/导出/发布、索引提交、竞品对比与运维页；1.6.0 前端类型已同步（爬取参数/统计、`gemini`/`chatgpt`），新页面待后端路由落地；只依赖契约，不直接拼后端内部字段。
-- **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）；LLM 改写提示词与回落策略由算法与后端共同维护；提及/竞品口径改动需同时更新 `test_pwc.py` 与竞品对比用例。
-- **测试**：维护单测、契约一致性（含 operation 集合守卫）、并发/迁移回归与 Playwright E2E（`e2e/`，40 条全过且不允许 skip）；契约测试作为合并门禁。
+- **后端**：维护全部路由（`/sites` 全套含递归爬取、`/rewrites` 生成/审核/导出/发布、`/indexing/submit` 与打包下载、`/competitors`、`/measurement/.../trend`、`/alert-channels` 与投递记录、`/artifacts`、`/admin/url-seal/rotate`）与后台任务（站点抓取、静态产物、告警投递、发布、轮换）；不得修改 `ScoringInfo` 语义。
+- **前端**：维护站点清单/详情/概览（含整站抓取配置、跳过原因、静态产物面板）、改写、索引提交、竞品对比、告警渠道、问题集趋势与运维页；只依赖契约，不直接拼后端内部字段。
+- **算法**：扩展 `geo` 方法与 `platforms` 适配器（含 `gemini`/`chatgpt`），保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）；LLM 改写提示词与回落策略由算法与后端共同维护；提及/竞品口径改动需同时更新 `test_pwc.py` 与竞品对比用例。
+- **测试**：维护单测、契约一致性（含 operation 集合守卫）、并发/迁移回归与 Playwright E2E（`e2e/`，全量通过且不允许 skip）；契约测试作为合并门禁。
 - **架构师**：契约变更评审、阶段验收、性能与安全基线；`main` 与 `final` 的合并门禁执行人。
 
 协作规则：改契约 = 改 `openapi.yaml` + Pydantic 模型 + 前端类型 + 契约测试，同一 PR；任何临时方案不得绕过队列或降级原则。
@@ -763,28 +829,29 @@ quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全�
 7. 改写默认抽取式；配置平台 Key 后才尝试 LLM 生成，未在真实模型上做质量评测，仅做格式与时延护栏；
 8. 索引提交依赖各引擎凭据（IndexNow / 百度 / Google），无凭据时只做校验与配置提示，不伪造提交结果；
 9. 竞品对比取自已有快照，不额外触发平台调用；无快照时返回空矩阵而非伪造数据；
-10. E2E 覆盖七个既有页面、问题集六视图与站点/改写/索引提交/竞品四个新页；`check-skips.mjs` 已把 skip 设为失败，后续新增页面必须同时补真实断言；
+10. E2E 覆盖控制台/报告/趋势/收录/定时任务/告警/测量六视图/站点（含整站抓取与静态产物）/改写/索引提交/竞品/告警渠道/运维等页面；`check-skips.mjs` 已把 skip 设为失败，后续新增页面必须同时补真实断言；
 11. 概览 `updated_at` 取站点与页面聚合的最近更新时间，历史爬取任务的计数以 `site_crawls` 为准，不回填到站点表；
 12. 密钥轮换期间需停 Worker（同一进程内的密钥缓存不会热更新），轮换级异常只标整条失败、不产生逐条错误实体；
-13. 1.6.0 的 12 个新 operation 目前是 501 占位：契约与数据结构可用，但调用会得到 501，前端入口在后端路由落地前不展示；
-14. 递归爬取的 sitemapindex 递归深度与单站点 URL 上限由实现侧限制（契约上限 20000），超大站点需分批爬取；
-15. 告警外发依赖 SMTP/webhook 真实目标，离线环境只验证拦截与留痕，不验证真实送达；
-16. 静态产物包包含页面 Markdown 镜像，正文版权与存储成本由部署方评估，默认不自动发布到公网。
+13. 递归爬取的 sitemapindex 递归深度与单站点 URL 上限由实现侧限制（契约上限 20000），超大站点需分批爬取；
+14. 告警外发依赖 SMTP/webhook 真实目标；离线环境只验证目标拦截与投递留痕，真实送达需在可达网络上验收（E2E 用本地接收端验证投递、签名与自定义头）；
+15. 静态产物包包含页面 Markdown 镜像，正文版权与存储成本由部署方评估，默认不自动发布到公网；
+16. 静态产物生成在 API 进程的后台任务中执行（非队列），单站点同时只允许一个生成任务，超时（15 分钟无更新）视为中断可重发；
+17. 递归爬取的增量化以页面为单位：未变更页面不再解析外链，新页面若只被未变更页面链接，需等父页面变化或全量抓取才被发现（sitemap 覆盖的地址不受影响）。
 
 ---
 
-## 18. v1.9.0：契约冻结与 main 现状
+## 18. v2.0.0：全栈可用与 main 现状
 
-`main`（v1.8.0）由 `final` 合入，包含 v1 骨架以来的全部已实现能力；`feat/platform-v2`（v1.9.0）在其上冻结 1.6.0 契约与迁移 0010，未实现的路由以 501 占位，保证 operation 集合与契约一致：
+`final` 与 `main` 指向 v2.0.0（tag `v2.0.0`）：v1 骨架以来全部能力，加上 v2.0 落地的整站递归爬取、告警外发与静态预生成，应用内不再有 501 占位。
 
 | 维度 | 状态 |
 |---|---|
-| 契约 | `contracts/openapi.yaml` 1.6.0，54 个路径 / 176 个 schema；`app.openapi()` 的 operation 集合与契约完全相等（守卫测试） |
-| 数据库 | Alembic `0001 → 0010`；空库、`0009` 旧库升级到 `0010` 与重复执行幂等；`0010` 可完整回滚 |
-| 后端 | 既有 1.5.2 能力全绿；1.6.0 新增 3 张表与爬取/页面扩展列、Pydantic 模型与契约测试；12 个新 operation 为 501 占位 |
-| 前端 | 类型与契约对齐（爬取参数/统计、平台枚举、改写 LLM 字段）；新功能页面待路由落地 |
-| E2E | Playwright 40 条全部通过、0 skip；1.6.0 不改动既有页面，E2E 基线不变 |
-| CI | backend / frontend / contract / e2e 四 job；契约 job 额外校验 operation 集合 |
+| 契约 | `contracts/openapi.yaml` 1.6.0，54 个路径 / 176 个 schema；`app.openapi()` 的 operation 集合与契约完全相等（守卫测试）；501 占位扫描 0 处 |
+| 数据库 | Alembic `0001 → 0010`；空库、`0009` 旧库升级、重复执行幂等与 `0010 → 0009` 回滚均已实测 |
+| 后端 | 全部路由与后台任务落地：递归爬取（sitemap/增量/断点）、告警渠道与投递（签名/去重/重试）、静态产物（版本/差异/zip）、可见度趋势、收录打包 |
+| 前端 | 控制台与站点详情改版（抓取按任务轮询、跳过原因、静态产物面板）、告警渠道页、问题集趋势视图、失败报告中一键重试、运维队列指标 |
+| E2E | Playwright 全量通过、0 skip；新增整站抓取配置与跳过原因、静态产物与 zip、告警渠道真实投递、可见度趋势、失败诊断重试、队列指标六类断言，全部与接口数值对比 |
+| CI | backend / frontend / contract / e2e 四 job；契约 job 额外校验 operation 集合；E2E 后跑 `check-skips.mjs` |
 | 无 Key 降级 | 抓取与诊断、改写、测量、索引提交在无任何外部 Key 时均给出明确降级结果，不伪造成功；告警外发在无凭据时不发送、只提示 |
 
 一条命令验证：
@@ -794,4 +861,4 @@ make install && make test && make lint && make contract
 make frontend-build && make e2e
 ```
 
-尚未覆盖的能力集中在 §1.4 与 §17：账号体系、产物托管/Cache、分布式限速与调度、1.6.0 业务实现，以及依赖真实平台 Key 的生成质量评测。
+尚未覆盖的能力集中在 §1.4 与 §17：账号体系、产物托管/Cache、分布式限速与调度、真实平台 Key 下的生成质量评测，以及 SMTP 真实送达验收。
