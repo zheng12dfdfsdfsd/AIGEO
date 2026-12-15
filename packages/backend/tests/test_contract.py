@@ -1,5 +1,6 @@
 """契约测试：OpenAPI 文件必须合法，且与 Pydantic 模型字段保持一致。"""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -7,11 +8,14 @@ import yaml
 from openapi_spec_validator import validate
 
 from app.alerts import schemas as alerts
+from app.main import app as fastapi_app
 from app.measurement import schemas as measurement
-from app.schemas import admin, batch, indexing, metrics, rewrite, schedule, site
+from app.schemas import admin, artifact, batch, indexing, metrics, rewrite, schedule, site
+from app.schemas import alert_channel as channels
 from app.schemas import audit as models
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "options", "head", "trace"}
 
 
 @pytest.fixture(scope="module")
@@ -121,6 +125,8 @@ def _properties(spec: dict, name: str) -> set[str]:
         (measurement.CompetitorMetric, "CompetitorMetric"),
         (measurement.QuestionCompetitorRow, "QuestionCompetitorRow"),
         (measurement.CompetitorsResponse, "CompetitorsResponse"),
+        (measurement.VisibilityTrendPoint, "VisibilityTrendPoint"),
+        (measurement.VisibilityTrendResponse, "VisibilityTrendResponse"),
         (site.SiteCreateRequest, "SiteCreateRequest"),
         (site.SiteUpdateRequest, "SiteUpdateRequest"),
         (site.SiteSummary, "SiteSummary"),
@@ -130,6 +136,21 @@ def _properties(spec: dict, name: str) -> set[str]:
         (site.SiteCrawlRequest, "SiteCrawlRequest"),
         (site.SiteCrawlSummary, "SiteCrawlSummary"),
         (site.SiteOverview, "SiteOverview"),
+        (channels.EmailChannelConfig, "EmailChannelConfig"),
+        (channels.WebhookChannelConfig, "WebhookChannelConfig"),
+        (channels.AlertChannelCreateRequest, "AlertChannelCreateRequest"),
+        (channels.AlertChannelUpdateRequest, "AlertChannelUpdateRequest"),
+        (channels.AlertChannelSummary, "AlertChannelSummary"),
+        (channels.AlertChannelListResponse, "AlertChannelListResponse"),
+        (channels.AlertChannelTestResponse, "AlertChannelTestResponse"),
+        (channels.AlertDeliveryItem, "AlertDeliveryItem"),
+        (channels.AlertDeliveryListResponse, "AlertDeliveryListResponse"),
+        (artifact.StaticArtifactFile, "StaticArtifactFile"),
+        (artifact.StaticArtifactDiffSummary, "StaticArtifactDiffSummary"),
+        (artifact.StaticArtifactSummary, "StaticArtifactSummary"),
+        (artifact.StaticArtifactDetail, "StaticArtifactDetail"),
+        (artifact.StaticArtifactListResponse, "StaticArtifactListResponse"),
+        (artifact.StaticGenerateResponse, "StaticGenerateResponse"),
         (rewrite.RewriteCreateRequest, "RewriteCreateRequest"),
         (rewrite.RewriteRuleDelta, "RewriteRuleDelta"),
         (rewrite.RewriteRescore, "RewriteRescore"),
@@ -153,3 +174,101 @@ def _properties(spec: dict, name: str) -> set[str]:
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:
     validate(spec)
     assert _properties(spec, schema_name) == set(model.model_fields)
+
+
+def test_contract_version_and_paths(spec: dict) -> None:
+    """1.6.0 只新增：版本、路径集合与新增端点必须齐全。"""
+    validate(spec)
+    assert spec["info"]["version"] == "1.6.0"
+    paths = set(spec["paths"])
+    assert len(paths) == 54, f"路径数应为 54，实际 {len(paths)}"
+    assert {
+        "/api/v1/alert-channels",
+        "/api/v1/alert-channels/{channelId}",
+        "/api/v1/alert-channels/{channelId}/test",
+        "/api/v1/alerts/{alertId}/deliveries",
+        "/api/v1/sites/{siteId}/static-generate",
+        "/api/v1/sites/{siteId}/artifacts",
+        "/api/v1/artifacts/{artifactId}",
+        "/api/v1/artifacts/{artifactId}/download",
+        "/api/v1/measurement/question-sets/{questionSetId}/trend",
+        "/api/v1/indexing/artifacts/download",
+    } <= paths
+    # 既有路径保持不变（只增不改）。
+    assert {
+        "/api/v1/audits",
+        "/api/v1/batches",
+        "/api/v1/measurement/question-sets/{questionSetId}/competitors",
+        "/api/v1/rewrites/{rewriteId}/publish",
+        "/api/v1/admin/url-seal/rotate",
+        "/api/v1/sites/{siteId}/crawls/{crawlId}",
+    } <= paths
+
+
+def test_contract_error_codes(spec: dict) -> None:
+    """新增错误码必须进入 ErrorCode 枚举，并与错误响应说明一致。"""
+    validate(spec)
+    codes = set(spec["components"]["schemas"]["ErrorCode"]["enum"])
+    assert {
+        "ALERT_CHANNEL_NOT_FOUND",
+        "ALERT_CHANNEL_INVALID",
+        "ALERT_DELIVERY_FAILED",
+        "DELIVERY_TARGET_BLOCKED",
+        "ARTIFACT_NOT_FOUND",
+        "ARTIFACT_NOT_READY",
+        "STATIC_GENERATION_FAILED",
+    } <= codes
+
+
+def test_contract_measurement_platforms(spec: dict) -> None:
+    """专用适配器平台名必须在枚举里，前端才能把参数传进来。"""
+    validate(spec)
+    platforms = set(spec["components"]["schemas"]["MeasurementPlatform"]["enum"])
+    assert {"gemini", "chatgpt"} <= platforms
+    assert {
+        "local",
+        "perplexity",
+        "doubao",
+        "kimi",
+        "openai_compatible",
+        "doubao_web",
+        "qwen_web",
+    } <= platforms
+
+
+def _contract_operations(spec: dict) -> set[tuple[str, str]]:
+    return {
+        (method.upper(), _normalize_path(path))
+        for path, item in spec["paths"].items()
+        for method in item
+        if method.lower() in HTTP_METHODS
+    }
+
+
+def _normalize_path(path: str) -> str:
+    """路径参数名在契约里是 camelCase、FastAPI 里是 snake_case，比较时统一占位。"""
+    return re.sub(r"\{[^}]+\}", "{}", path)
+
+
+def _app_operations() -> set[tuple[str, str]]:
+    return {
+        (method.upper(), _normalize_path(path))
+        for path, item in fastapi_app.openapi()["paths"].items()
+        for method in item
+        if method.lower() in HTTP_METHODS
+    }
+
+
+def test_app_operations_match_contract_exactly(spec: dict) -> None:
+    """契约守卫：app.openapi() 的 operation 集合必须与契约完全相等。
+
+    缺一个（后端漏实现/漏注册）或多一个（契约没冻结就上线）都失败，
+    避免「代码跑了但契约没人知道」。
+    """
+    validate(spec)
+    expected = _contract_operations(spec)
+    actual = _app_operations()
+    missing = expected - actual
+    extra = actual - expected
+    assert not missing, f"契约有但应用未注册：{sorted(missing)}"
+    assert not extra, f"应用已注册但契约没有：{sorted(extra)}"

@@ -121,11 +121,16 @@ def serialize_crawl(crawl: SiteCrawl) -> SiteCrawlSummary:
         id=crawl.id,
         site_id=crawl.site_id,
         status=crawl.status,
+        mode=crawl.mode,
         max_depth=crawl.max_depth,
         max_urls=crawl.max_urls,
         discovered=crawl.discovered,
         crawled=crawl.crawled,
         skipped=crawl.skipped,
+        unchanged=crawl.unchanged,
+        sitemap_urls=list(crawl.sitemap_urls or []),
+        skipped_reasons=dict(crawl.skipped_reasons or {}),
+        rate_limited_until=as_utc(crawl.rate_limited_until),
         error_code=crawl.error_code,
         error_message=redact_text(crawl.error_message) if crawl.error_message else None,
         created_at=as_utc(crawl.created_at),
@@ -286,14 +291,30 @@ def site_overview(session: Session, site: Site) -> SiteOverview:
 
 
 def create_crawl(
-    session: Session, site: Site, *, max_depth: int, max_urls: int
+    session: Session,
+    site: Site,
+    *,
+    max_depth: int,
+    max_urls: int,
+    mode: str = "shallow",
+    respect_sitemap: bool = True,
+    include_patterns: list[str] | None = None,
+    exclude_patterns: list[str] | None = None,
+    rate_limit_per_host: int = 2,
 ) -> SiteCrawl:
     crawl = SiteCrawl(
         id=str(uuid.uuid4()),
         site_id=site.id,
         status="queued",
+        mode=mode,
         max_depth=max_depth,
         max_urls=max_urls,
+        respect_sitemap=respect_sitemap,
+        include_patterns=list(include_patterns or []),
+        exclude_patterns=list(exclude_patterns or []),
+        rate_limit_per_host=rate_limit_per_host,
+        sitemap_urls=[],
+        skipped_reasons={},
     )
     session.add(crawl)
     try:

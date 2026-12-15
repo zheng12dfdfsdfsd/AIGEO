@@ -120,7 +120,7 @@ export function getMeasurementReport(
 }
 
 /**
- * 竞品对比（contracts/openapi.yaml 1.5.0）：
+ * 竞品对比（contracts/openapi.yaml 1.6.0）：
  * 目标与竞品在同一问题上的提及、引用、排名对比。
  * 默认走真实接口；仅显式设置 VITE_DEV_MOCK=true 时由 src/api/devMock.ts 提供示例数据。
  */

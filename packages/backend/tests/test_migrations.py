@@ -41,6 +41,9 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
         "rewrite_publications",
         "indexing_submissions",
         "url_seal_rotations",
+        "alert_channels",
+        "alert_deliveries",
+        "static_artifacts",
     } <= tables
 
     audit_columns = {column["name"] for column in inspector.get_columns("audits")}
@@ -136,9 +139,69 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert "uq_url_seal_rotations_active" in {
         index["name"] for index in inspector.get_indexes("url_seal_rotations")
     }
+    # 0010：递归爬取参数、增量缓存、告警外发与静态产物。
+    assert {
+        "mode",
+        "respect_sitemap",
+        "include_patterns",
+        "exclude_patterns",
+        "rate_limit_per_host",
+        "cursor",
+        "sitemap_urls",
+        "skipped_reasons",
+        "unchanged",
+        "rate_limited_until",
+    } <= {column["name"] for column in inspector.get_columns("site_crawls")}
+    assert {
+        "depth",
+        "lastmod",
+        "etag",
+        "http_last_modified",
+        "content_sha256",
+        "http_status",
+    } <= {column["name"] for column in inspector.get_columns("site_pages")}
+    assert {
+        "name",
+        "kind",
+        "enabled",
+        "config",
+        "secret_sealed",
+        "secret_fingerprint",
+        "last_test_status",
+    } <= {column["name"] for column in inspector.get_columns("alert_channels")}
+    assert "uq_alert_channels_name" in {
+        index["name"] for index in inspector.get_indexes("alert_channels")
+    }
+    assert {
+        "alert_id",
+        "channel_id",
+        "status",
+        "attempts",
+        "max_attempts",
+        "http_status",
+        "smtp_error",
+        "next_retry_at",
+        "dedup_key",
+    } <= {column["name"] for column in inspector.get_columns("alert_deliveries")}
+    assert "uq_alert_deliveries_dedup" in {
+        index["name"] for index in inspector.get_indexes("alert_deliveries")
+    }
+    assert {
+        "site_id",
+        "status",
+        "version",
+        "manifest",
+        "files",
+        "diff_summary",
+        "previous_artifact_id",
+        "ready_at",
+    } <= {column["name"] for column in inspector.get_columns("static_artifacts")}
+    assert "uq_static_artifacts_site_version" in {
+        constraint["name"] for constraint in inspector.get_unique_constraints("static_artifacts")
+    }
     with create_engine(url).connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
-            "20261215_0009"
+            "20261215_0010"
         )
 
 
@@ -353,9 +416,8 @@ def test_redact_history_migration_upgrade_downgrade_is_idempotent(tmp_path) -> N
     _assert_legacy_rows_cleaned(engine)
 
     command.downgrade(config, "20261215_0006")
-    columns = {
-        column["name"] for column in inspect(engine).get_columns("scheduled_tasks")
-    }
+    inspector = inspect(engine)
+    columns = {column["name"] for column in inspector.get_columns("scheduled_tasks")}
     assert "target_sealed" not in columns
     assert "needs_rebuild" not in columns
 
@@ -363,3 +425,40 @@ def test_redact_history_migration_upgrade_downgrade_is_idempotent(tmp_path) -> N
     command.upgrade(config, "head")
     command.upgrade(config, "head")
     _assert_legacy_rows_cleaned(engine)
+
+
+def test_platform_v2_migration_upgrade_and_downgrade(tmp_path) -> None:
+    """0010 只增结构：升级新增外发表/产物表与爬取字段，回滚到 0009 完全撤销。"""
+    url = f"sqlite:///{tmp_path / 'platform-v2.db'}"
+    config = _alembic_config(url)
+    command.upgrade(config, "20261215_0009")
+    engine = create_engine(url)
+    before_tables = set(inspect(engine).get_table_names())
+    assert "alert_channels" not in before_tables
+
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+    inspector = inspect(engine)
+    assert {
+        "alert_channels",
+        "alert_deliveries",
+        "static_artifacts",
+    } <= set(inspector.get_table_names())
+    assert "mode" in {column["name"] for column in inspector.get_columns("site_crawls")}
+    assert "etag" in {column["name"] for column in inspector.get_columns("site_pages")}
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "20261215_0010"
+        )
+
+    command.downgrade(config, "20261215_0009")
+    inspector = inspect(engine)
+    assert "alert_channels" not in set(inspector.get_table_names())
+    assert "alert_deliveries" not in set(inspector.get_table_names())
+    assert "static_artifacts" not in set(inspector.get_table_names())
+    assert "mode" not in {column["name"] for column in inspector.get_columns("site_crawls")}
+    assert "etag" not in {column["name"] for column in inspector.get_columns("site_pages")}
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "20261215_0009"
+        )

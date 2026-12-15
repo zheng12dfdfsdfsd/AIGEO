@@ -101,6 +101,11 @@ def crawl_site(siteId: str, payload: SiteCrawlRequest, response: Response) -> Si
                 site,
                 max_depth=payload.max_depth,
                 max_urls=payload.max_urls,
+                mode=payload.mode,
+                respect_sitemap=payload.respect_sitemap,
+                include_patterns=payload.include_patterns,
+                exclude_patterns=payload.exclude_patterns,
+                rate_limit_per_host=payload.rate_limit_per_host,
             )
             summary = service.serialize_crawl(crawl)
     except service.CrawlAlreadyRunning as exc:

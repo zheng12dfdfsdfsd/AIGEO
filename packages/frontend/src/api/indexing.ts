@@ -279,7 +279,7 @@ export function getIndexingCheck(checkId: string): Promise<IndexingCheckRecord> 
 }
 
 /**
- * 索引提交（contracts/openapi.yaml 1.5.0）：
+ * 索引提交（contracts/openapi.yaml 1.6.0）：
  * - POST /api/v1/indexing/submit：逐条返回结果与错误；
  * - GET /api/v1/indexing/submissions：提交历史。
  *

@@ -12,7 +12,7 @@ import type {
 import { requestWithMock } from "./client";
 
 /**
- * 改写与发布接口客户端（contracts/openapi.yaml 1.5.0：rewrites）。
+ * 改写与发布接口客户端（contracts/openapi.yaml 1.6.0：rewrites）。
  *
  * 默认走真实接口；仅显式设置 VITE_DEV_MOCK=true 时由 src/api/devMock.ts 提供示例数据。
  */

@@ -1,4 +1,4 @@
-"""运维接口模型：URL 密封密钥轮换（与 contracts/openapi.yaml 1.5.1 对应）。"""
+"""运维接口模型：URL 密封密钥轮换（与 contracts/openapi.yaml 1.6.0 对应）。"""
 
 from __future__ import annotations
 

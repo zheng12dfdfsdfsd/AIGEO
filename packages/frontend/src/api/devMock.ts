@@ -4,7 +4,7 @@
  * 仅当显式设置 VITE_DEV_MOCK=true 且处于开发模式时，client.requestWithMock 才会动态加载本文件。
  * 默认走真实接口；生产构建不会包含本文件。
  *
- * 契约版本：contracts/openapi.yaml 1.5.1（rewrites 增加 engine 字段）。
+ * 契约版本：contracts/openapi.yaml 1.6.0（rewrites 增加 engine 字段）。
  */
 import type {
   CompetitorsResponse,
@@ -346,11 +346,16 @@ function crawlSite(siteId: string, body: SiteCrawlRequest): SiteCrawlSummary {
     id: uid(),
     site_id: siteId,
     status: "queued",
+    mode: body.mode ?? "shallow",
     max_depth: body.max_depth ?? 2,
     max_urls: body.max_urls ?? 200,
     discovered: 0,
     crawled: 0,
     skipped: 0,
+    unchanged: 0,
+    sitemap_urls: [],
+    skipped_reasons: {},
+    rate_limited_until: null,
     error_code: null,
     error_message: null,
     created_at: nowIso(),

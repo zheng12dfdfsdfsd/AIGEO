@@ -339,7 +339,7 @@ export function missingPlatformEnvVars(platform: string, reason: string | null):
   return keys;
 }
 
-// 站点（契约 1.5.1）
+// 站点（契约 1.6.0）
 export const SITE_PAGE_STATUS_LABELS: Record<SitePageStatus, string> = {
   pending: "待抓取",
   crawling: "抓取中",
@@ -370,7 +370,7 @@ export function siteStatusClass(status: SitePageStatus): string {
   }
 }
 
-// 改写（契约 1.5.1）
+// 改写（契约 1.6.0）
 export const REWRITE_ENGINE_LABELS: Record<RewriteEngine, string> = {
   extraction: "规则提取",
   llm: "大模型",
@@ -410,7 +410,7 @@ export function rewriteStatusClass(status: RewriteStatus): string {
   }
 }
 
-// 索引提交（契约 1.5.1）
+// 索引提交（契约 1.6.0）
 export const INDEXING_ENGINE_LABELS: Record<IndexingEngine, string> = {
   indexnow: "IndexNow",
   baidu: "百度",
