@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.api.routes import indexing as indexing_routes
 from app.config import get_settings
+from app.indexing import engines
 
 
 def _settings(monkeypatch, **overrides):
@@ -134,3 +135,45 @@ def test_indexing_baidu_and_google(client, monkeypatch, sample_site: str) -> Non
     assert google.status_code == 200
     assert google.json()["status"] == "succeeded"
     assert google.json()["submitted"] == 1
+
+
+async def test_indexnow_key_location_uses_site_scheme(monkeypatch) -> None:
+    captured: list[dict] = []
+
+    class _FakeResponse:
+        status_code = 200
+        text = "OK"
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+        async def post(self, url: str, **kwargs):
+            captured.append(kwargs["json"])
+            return _FakeResponse()
+
+    monkeypatch.setattr(engines.httpx, "AsyncClient", _FakeClient)
+    settings = get_settings().model_copy(
+        update={
+            "indexnow_api_key": "key",
+            "indexnow_endpoint": "https://api.indexnow.org/indexnow",
+        }
+    )
+    items = await engines._indexnow(
+        settings,
+        ["http://plain.example/a", "https://secure.example/b"],
+        None,
+    )
+    assert [item.status for item in items] == ["submitted", "submitted"]
+    by_host = {item["host"]: item for item in captured}
+    assert by_host["plain.example"]["keyLocation"] == "http://plain.example/key.txt"
+    assert (
+        by_host["secure.example"]["keyLocation"]
+        == "https://secure.example/key.txt"
+    )

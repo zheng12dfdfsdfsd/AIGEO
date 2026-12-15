@@ -351,6 +351,8 @@ class SiteCrawlRunner:
 
         已抓取页面在上一次爬取时已发现过出链；本次不再解析正文，但仍把页面本身
         重新入队做条件请求，命中 ETag/Last-Modified 后计入 unchanged。
+        已知页面必须走与首次发现相同的 ``_enqueue`` 校验（同源、去重、深度、
+        include/exclude、max_urls），不能绕过过滤直接塞进 frontier。
         """
         for info in state.existing.values():
             url = str(info.get("url") or "")
@@ -360,14 +362,9 @@ class SiteCrawlRunner:
                 normalized = normalize_url(url).url
             except CrawlError:
                 continue
-            if state.origin and _origin(normalized) != state.origin:
+            if normalized in state.visited:
                 continue
-            depth = int(info.get("depth") or 0)
-            if depth > state.max_depth or normalized in state.visited:
-                continue
-            state.visited.add(normalized)
-            state.duplicate_reported.add(normalized)
-            state.frontier.append((normalized, depth, None))
+            self._enqueue(state, normalized, int(info.get("depth") or 0))
 
     async def _fetch_root(self, state: _CrawlState):
         last_error: CrawlError | None = None

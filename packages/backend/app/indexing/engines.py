@@ -83,7 +83,7 @@ async def _indexnow(
     key = settings.indexnow_api_key.strip()
     del site_url
     items: dict[int, EngineItem] = {}
-    groups: dict[str, list[tuple[int, str]]] = {}
+    groups: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for index, raw in enumerate(urls):
         safe = redact_url(raw)
         try:
@@ -91,14 +91,16 @@ async def _indexnow(
         except InvalidUrlError as exc:
             items[index] = _failed(safe, "INVALID_URL", exc.message)
             continue
-        groups.setdefault(urlsplit(normalized).netloc, []).append((index, normalized))
+        parts = urlsplit(normalized)
+        groups.setdefault((parts.scheme, parts.netloc), []).append((index, normalized))
 
     async with httpx.AsyncClient(timeout=settings.indexing_timeout_seconds) as client:
-        for netloc, entries in groups.items():
+        for (scheme, netloc), entries in groups.items():
             payload = {
                 "host": netloc,
                 "key": key,
-                "keyLocation": f"https://{netloc}/{key}.txt",
+                # keyLocation 必须与站点真实 scheme 一致：http 站点不能写成 https。
+                "keyLocation": f"{scheme}://{netloc}/{key}.txt",
                 "urlList": [url for _, url in entries],
             }
             status, error_code, body = await _post(

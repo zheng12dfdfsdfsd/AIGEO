@@ -139,6 +139,29 @@ def test_crawl_incremental_skips_unchanged_with_etag(client, sample_site: str) -
     assert second_summary["unchanged"] >= 5
 
 
+def test_incremental_reseed_respects_exclude_patterns(
+    client, sample_site: str
+) -> None:
+    site_id = _create_site(client, sample_site)
+    first = _enqueue(client, site_id)
+    _claim_and_run(first["id"])
+    detail = client.get(f"/api/v1/sites/{site_id}").json()
+    assert any(item["url"].endswith("/article") for item in detail["pages"])
+
+    second = _enqueue(client, site_id, exclude_patterns=["/article"])
+    recording = _RecordingFetcher(_real_fetcher(get_settings()))
+    _claim_and_run(
+        second["id"],
+        SiteCrawlRunner(get_settings(), fetcher=recording, cursor_persist_every=1),
+    )
+
+    assert all(not url.endswith("/article") for url in recording.urls), recording.urls
+    assert any(url.endswith("/thin") for url in recording.urls), "未排除页面仍应增量复抓"
+    crawl = client.get(f"/api/v1/sites/{site_id}/crawls/{second['id']}").json()
+    assert crawl["status"] == "succeeded"
+    assert crawl["skipped_reasons"].get("limit", 0) >= 1
+
+
 def test_crawl_rate_limit_sets_rate_limited_until(client, sample_site: str) -> None:
     site_id = _create_site(client, sample_site)
     created = _enqueue(client, site_id, max_depth=1, rate_limit_per_host=5)
