@@ -3,9 +3,13 @@ import {
   CalendarClock,
   ClipboardList,
   FileSearch,
+  Globe,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
+  PencilLine,
   Search,
+  Send,
   Server,
   TrendingUp,
   type LucideIcon,
@@ -38,12 +42,20 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [{ page: "console", href: "#/console", label: "控制台", icon: LayoutDashboard }],
   },
   {
+    title: "站点",
+    items: [{ page: "sites", href: "#/sites", label: "站点管理", icon: Globe }],
+  },
+  {
     title: "诊断",
     items: [
       { page: "report", href: "#/report", label: "诊断报告", icon: FileSearch },
       { page: "trend", href: "#/trend", label: "趋势分析", icon: TrendingUp },
       { page: "batch", href: "#/batch", label: "批量诊断", icon: ListChecks },
     ],
+  },
+  {
+    title: "优化",
+    items: [{ page: "rewrites", href: "#/rewrites", label: "改写审核", icon: PencilLine }],
   },
   {
     title: "测量",
@@ -64,7 +76,10 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   },
   {
     title: "收录",
-    items: [{ page: "indexing", href: "#/indexing", label: "收录管理", icon: Search }],
+    items: [
+      { page: "indexing", href: "#/indexing", label: "收录管理", icon: Search },
+      { page: "indexing-submit", href: "#/indexing/submit", label: "索引提交", icon: Send },
+    ],
   },
   {
     title: "监测",
@@ -72,6 +87,10 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { page: "schedules", href: "#/schedules", label: "定时任务", icon: CalendarClock },
       { page: "alerts", href: "#/alerts", label: "告警", icon: Bell },
     ],
+  },
+  {
+    title: "运维",
+    items: [{ page: "ops", href: "#/ops", label: "密钥轮换", icon: KeyRound }],
   },
 ];
 
@@ -85,6 +104,12 @@ function isActive(current: PageKey, page: PageKey): boolean {
   }
   if (page === "indexing") {
     return current === "indexing" || current === "indexing-check";
+  }
+  if (page === "sites") {
+    return current === "sites" || current === "site-detail";
+  }
+  if (page === "rewrites") {
+    return current === "rewrites" || current === "rewrite-detail";
   }
   if (page === "schedules") {
     return current === "schedules" || current === "schedule-detail";

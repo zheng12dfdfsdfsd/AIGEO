@@ -1,4 +1,11 @@
 import { request } from "./client";
+import { devRequest } from "./devMock";
+import type {
+  IndexingEngine,
+  IndexingSubmissionListResponse,
+  IndexingSubmitRequest,
+  IndexingSubmitResponse,
+} from "../types";
 
 /**
  * 收录管理接口客户端。
@@ -269,5 +276,32 @@ export function listIndexingChecks(limit = 200): Promise<IndexingCheckListRespon
 export function getIndexingCheck(checkId: string): Promise<IndexingCheckRecord> {
   return request<IndexingCheckRecord>(
     `/api/v1/indexing/checks/${encodeURIComponent(checkId)}`,
+  );
+}
+
+/**
+ * 索引提交（contracts/openapi.yaml 1.5.0）：
+ * - POST /api/v1/indexing/submit：逐条返回结果与错误；
+ * - GET /api/v1/indexing/submissions：提交历史。
+ *
+ * 后端路由未就绪时由 src/api/devMock.ts 统一返回示例数据；
+ * 设置 VITE_LIVE_PLATFORM_API=true 后同一函数直接请求真实接口。
+ */
+export function submitIndexing(payload: IndexingSubmitRequest): Promise<IndexingSubmitResponse> {
+  return devRequest<IndexingSubmitResponse>("/api/v1/indexing/submit", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listIndexingSubmissions(
+  engine: IndexingEngine | null,
+  limit = 100,
+): Promise<IndexingSubmissionListResponse> {
+  const search = new URLSearchParams();
+  search.set("limit", String(limit));
+  if (engine) search.set("engine", engine);
+  return devRequest<IndexingSubmissionListResponse>(
+    `/api/v1/indexing/submissions?${search.toString()}`,
   );
 }

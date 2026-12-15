@@ -14,6 +14,7 @@ import type { QuestionSetDetail } from "../types";
 import { formatDateTime } from "../utils";
 import { AnswersView } from "./measurement/AnswersView";
 import { CompareSnapshotsView } from "./measurement/CompareSnapshotsView";
+import { CompetitorView } from "./measurement/CompetitorView";
 import { ManualAnswersView } from "./measurement/ManualAnswersView";
 import { ReportMatrixView } from "./measurement/ReportMatrixView";
 import { RunMeasurementView } from "./measurement/RunMeasurementView";
@@ -127,6 +128,8 @@ export function QuestionSetPage({ questionSetId, view }: Props) {
             <AnswersView questionSet={questionSet} />
           ) : view === "manual" ? (
             <ManualAnswersView questionSet={questionSet} />
+          ) : view === "competitors" ? (
+            <CompetitorView questionSet={questionSet} />
           ) : (
             <CompareSnapshotsView questionSet={questionSet} />
           )}

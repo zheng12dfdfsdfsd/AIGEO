@@ -1,4 +1,5 @@
 import type {
+  CompetitorsResponse,
   MeasurementAnswerListResponse,
   MeasurementReportResponse,
   MeasurementRunRequest,
@@ -11,6 +12,7 @@ import type {
   SnapshotSummary,
 } from "../types";
 import { request } from "./client";
+import { devRequest } from "./devMock";
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
@@ -114,6 +116,22 @@ export function getMeasurementReport(
     `/api/v1/measurement/question-sets/${encodeURIComponent(questionSetId)}/report${buildQuery({
       current_snapshot_id: currentSnapshotId,
       baseline_snapshot_id: baselineSnapshotId,
+    })}`,
+  );
+}
+
+/**
+ * 竞品对比（contracts/openapi.yaml 1.5.0）：
+ * 目标与竞品在同一问题上的提及、引用、排名对比。
+ * 后端路由未就绪时由 src/api/devMock.ts 统一返回示例数据。
+ */
+export function getQuestionSetCompetitors(
+  questionSetId: string,
+  snapshotId?: string,
+): Promise<CompetitorsResponse> {
+  return devRequest<CompetitorsResponse>(
+    `/api/v1/measurement/question-sets/${encodeURIComponent(questionSetId)}/competitors${buildQuery({
+      snapshot_id: snapshotId,
     })}`,
   );
 }

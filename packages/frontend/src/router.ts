@@ -6,16 +6,29 @@ export type PageKey =
   | "trend"
   | "indexing"
   | "indexing-check"
+  | "indexing-submit"
   | "batch"
+  | "sites"
+  | "site-detail"
+  | "rewrites"
+  | "rewrite-detail"
   | "schedules"
   | "schedule-detail"
   | "alerts"
+  | "ops"
   | "measurement-platforms"
   | "measurement-questions"
   | "measurement-question-new"
   | "measurement-question";
 
-export type MeasurementView = "overview" | "run" | "report" | "answers" | "manual" | "compare";
+export type MeasurementView =
+  | "overview"
+  | "run"
+  | "report"
+  | "answers"
+  | "manual"
+  | "compare"
+  | "competitors";
 
 export interface Route {
   page: PageKey;
@@ -24,6 +37,8 @@ export interface Route {
   measurementView: MeasurementView | null;
   checkId: string | null;
   scheduleId: string | null;
+  siteId: string | null;
+  rewriteId: string | null;
 }
 
 const DEFAULT_HASH = "#/console";
@@ -35,6 +50,7 @@ const MEASUREMENT_VIEWS: MeasurementView[] = [
   "answers",
   "manual",
   "compare",
+  "competitors",
 ];
 
 const EMPTY_ROUTE: Route = {
@@ -44,6 +60,8 @@ const EMPTY_ROUTE: Route = {
   measurementView: null,
   checkId: null,
   scheduleId: null,
+  siteId: null,
+  rewriteId: null,
 };
 
 function parseMeasurement(parts: string[]): Route {
@@ -74,12 +92,27 @@ function parseHash(hash: string): Route {
     case "trend":
       return { ...EMPTY_ROUTE, page: "trend" };
     case "indexing":
+      if (parts[1] === "submit") {
+        return { ...EMPTY_ROUTE, page: "indexing-submit" };
+      }
       if (parts[1] === "checks" && parts[2]) {
         return { ...EMPTY_ROUTE, page: "indexing-check", checkId: parts[2] };
       }
       return { ...EMPTY_ROUTE, page: "indexing" };
     case "batch":
       return { ...EMPTY_ROUTE, page: "batch" };
+    case "sites":
+      if (parts[1]) {
+        return { ...EMPTY_ROUTE, page: "site-detail", siteId: parts[1] };
+      }
+      return { ...EMPTY_ROUTE, page: "sites" };
+    case "rewrites":
+      if (parts[1]) {
+        return { ...EMPTY_ROUTE, page: "rewrite-detail", rewriteId: parts[1] };
+      }
+      return { ...EMPTY_ROUTE, page: "rewrites" };
+    case "ops":
+      return { ...EMPTY_ROUTE, page: "ops" };
     case "schedules":
       if (parts[1]) {
         return { ...EMPTY_ROUTE, page: "schedule-detail", scheduleId: parts[1] };
@@ -124,6 +157,14 @@ export function indexingCheckPath(checkId: string): string {
 
 export function schedulePath(scheduleId: string): string {
   return `#/schedules/${scheduleId}`;
+}
+
+export function sitePath(siteId: string): string {
+  return `#/sites/${siteId}`;
+}
+
+export function rewritePath(rewriteId: string): string {
+  return `#/rewrites/${rewriteId}`;
 }
 
 export function questionSetsPath(): string {
