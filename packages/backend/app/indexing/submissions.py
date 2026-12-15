@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.core.audit_service import as_utc
-from app.core.redaction import redact_url
+from app.core.redaction import display_url, redact_url
 from app.db.session import session_scope
 from app.indexing.engines import EngineNotConfigured, is_configured, submit_urls
 from app.indexing.models import IndexingSubmission
@@ -31,7 +31,7 @@ def serialize_submission(record: IndexingSubmission) -> IndexingSubmissionSummar
     return IndexingSubmissionSummary(
         id=record.id,
         engine=record.engine,
-        site_url=redact_url(record.site_url) if record.site_url else None,
+        site_url=display_url(record.site_url) if record.site_url else None,
         status=record.status,
         total=record.total,
         submitted=record.submitted,
@@ -54,7 +54,7 @@ async def submit(
     )
     items = [
         IndexingSubmitItem(
-            url=item.url,
+            url=display_url(item.url),
             status=item.status,
             http_status=item.http_status,
             error_code=item.error_code,

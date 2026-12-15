@@ -7,8 +7,9 @@ import json
 from datetime import UTC, datetime
 
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+import app.admin.service as admin_service
 from app.admin.models import UrlSealRotation
 from app.core.url_seal import open_sealed_url, seal_url
 from app.db.models import Audit
@@ -124,6 +125,39 @@ def test_rotate_invalid_key(client) -> None:
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "URL_SEAL_KEY_INVALID"
+
+
+def test_rotate_internal_error_uses_contract_safe_values(
+    client, monkeypatch
+) -> None:
+    _seed()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(admin_service, "_reencrypt", boom)
+    new_key = Fernet.generate_key().decode()
+    response = client.post(
+        "/api/v1/admin/url-seal/rotate", json={"new_key": new_key}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["errors"] == []
+    assert all(
+        item["entity_type"] in ("audit", "scheduled_task")
+        for item in body["errors"]
+    )
+
+    with session_scope() as session:
+        record = session.scalars(select(UrlSealRotation)).one()
+        assert record.status == "failed"
+        running = session.scalar(
+            select(func.count())
+            .select_from(UrlSealRotation)
+            .where(UrlSealRotation.status == "running")
+        )
+        assert running == 0
 
 
 def test_rotate_conflict_when_active_record_exists(client) -> None:

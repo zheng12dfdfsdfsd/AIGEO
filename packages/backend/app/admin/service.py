@@ -8,6 +8,7 @@ dry_run 只读统计，不写任何记录。
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -27,6 +28,8 @@ from app.db.models import Audit
 from app.db.session import session_scope
 from app.scheduler.models import ScheduledTask
 from app.schemas.admin import UrlSealRotateError, UrlSealRotateResponse
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidSealKey(ValueError):
@@ -153,13 +156,14 @@ def _finalize(
     skipped: int,
     errors: list[UrlSealRotateError],
     finished_at: datetime,
+    failed: bool = False,
 ) -> None:
     with session_scope() as session:
         session.execute(
             update(UrlSealRotation)
             .where(UrlSealRotation.id == rotation_id)
             .values(
-                status="failed" if errors else "succeeded",
+                status="failed" if failed or errors else "succeeded",
                 rotated=rotated,
                 failed=len(errors),
                 skipped=skipped,
@@ -208,20 +212,17 @@ def rotate_key(
         new_key=new_key,
         started_at=started_at,
     )
+    failed = False
     try:
         errors, rotated, skipped = _reencrypt(old_key, new_key, dry_run=False)
     except Exception:
-        # 已写入占位记录，异常也要落失败状态并释放唯一活跃名额。
-        errors = [
-            UrlSealRotateError(
-                entity_type="rotation",
-                entity_id=rotation_id,
-                error_code="INTERNAL_ERROR",
-                message="轮换执行异常终止",
-            )
-        ]
+        # 轮换级异常不属于任何 audit/scheduled_task 实体，不伪造契约枚举；
+        # 只把整条轮换标记失败并记录日志，errors 留空。
+        logger.exception("密钥轮换执行异常，任务 %s 标记失败", rotation_id)
+        errors = []
         rotated = 0
         skipped = 0
+        failed = True
     finished_at = _now()
     _finalize(
         rotation_id,
@@ -229,10 +230,11 @@ def rotate_key(
         skipped=skipped,
         errors=errors,
         finished_at=finished_at,
+        failed=failed,
     )
     return UrlSealRotateResponse(
         id=rotation_id,
-        status="failed" if errors else "succeeded",
+        status="failed" if failed or errors else "succeeded",
         dry_run=False,
         rotated=rotated,
         failed=len(errors),

@@ -305,6 +305,16 @@ def redact_url(url: str | None) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
 
 
+# 脱敏内部为保持编码层级会输出 %5BREDACTED%5D（多层为 %255B…）。
+# 展示出口只还原这个标记本身，不 unquote 其他参数，避免改变非敏感参数编码。
+_ENCODED_MARKER_RE = re.compile(r"(?:%25)*%5BREDACTED(?:%25)*%5D", re.IGNORECASE)
+
+
+def display_url(url: str | None) -> str:
+    """序列化出口的 URL：脱敏后把编码过的 [REDACTED] 标记解码为可读形式。"""
+    return _ENCODED_MARKER_RE.sub(REDACTED, redact_url(url))
+
+
 def redact_value(value: Any) -> Any:
     """递归脱敏任意 JSON 结构（dict/list/tuple/str）。"""
     if isinstance(value, str):

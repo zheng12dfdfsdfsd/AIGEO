@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event, as_utc, serialize_summary
-from app.core.redaction import redact_text, redact_url
+from app.core.redaction import display_url, redact_text, redact_url
 from app.core.url_seal import requires_seal, seal_url
 from app.core.urls import normalize_url
 from app.crawler.errors import InvalidUrlError
@@ -34,14 +34,14 @@ def create_batch(
         except InvalidUrlError as exc:
             rejected.append(
                 BatchRejectedItem(
-                    url=redact_url(value), code=exc.code, message=redact_text(exc.message)
+                    url=display_url(value), code=exc.code, message=redact_text(exc.message)
                 )
             )
             continue
         if requires_seal(normalized) and not seal_key:
             rejected.append(
                 BatchRejectedItem(
-                    url=redact_url(value),
+                    url=display_url(value),
                     code="URL_SEAL_KEY_REQUIRED",
                     message=_SEAL_KEY_REQUIRED_MESSAGE,
                 )

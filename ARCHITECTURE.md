@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.7.0 完整系统（站点 / 改写 / 索引提交 / 竞品 / 轮换全链路 + E2E + CI）
-> 契约版本：API `v1` / OpenAPI `1.5.1`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 状态：v1.8.0 联调收口（CORS、爬取任务查询、脱敏展示、竞品去重、创建入口）
+> 契约版本：API `v1` / OpenAPI `1.5.2`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -45,22 +45,23 @@
 - 静态预生成与 Cache 层（README §4 Layer 3）；
 - 多 Worker 下的分布式限速与分布式调度。
 
-### 1.5 v1.6 → v1.7 已落范围（契约 + 数据模型 + 业务实现）
+### 1.5 v1.6 → v1.8 已落范围（契约 + 数据模型 + 业务实现 + 联调收口）
 
-按「契约先行、再补实现」两阶段推进平台完整化：
+按「契约先行、再补实现、最后联调收口」三阶段推进平台完整化：
 
 - v1.6（契约 1.5.0 / 迁移 0008）：只写契约、Pydantic 模型、表结构与迁移，不写业务路由；
-- v1.7（契约 1.5.1 / 迁移 0009）：后端补全全部路由与后台任务，前端接入全部页面，E2E 与 CI 覆盖，`main` 成为完整可运行系统。
+- v1.7（契约 1.5.1 / 迁移 0009）：后端补全全部路由与后台任务，前端接入全部页面，E2E 与 CI 覆盖，`main` 成为完整可运行系统；
+- v1.8（契约 1.5.2 / 迁移仍为 0009）：前后端联调收口——爬取任务可查询、CORS 放行写方法与自定义头、脱敏标记在展示出口还原、竞品提及去重、站点与改写补创建入口，E2E 补齐真实断言且不再允许 skip。
 
 | 能力 | 端点 | 表 | 实现要点 |
 |---|---|---|---|
-| 站点 | `/sites` 全套（含 `DELETE`）、`/sites/{id}/crawl`、`/sites/{id}/overview` | `sites` / `site_pages` / `site_crawls` | 域名唯一；多页爬取同源、限深限量、遵守 robots，后台任务 + 唯一活跃索引防并发；概览给聚合分与问题页面数 |
+| 站点 | `/sites` 全套（含 `DELETE`）、`/sites/{id}/crawl`、`/sites/{id}/crawls/{crawlId}`、`/sites/{id}/overview` | `sites` / `site_pages` / `site_crawls` | 域名唯一；多页爬取同源、限深限量、遵守 robots，后台任务 + 唯一活跃索引防并发；`202 Location` 指向可轮询的爬取任务；概览给聚合分、问题页面数与真实最近更新时间 |
 | 改写与发布 | `/rewrites`、`/rewrites/{id}`、`/export`、`/publish` | `rewrites` / `rewrite_publications` | 九种方法可选；返回 diff、逐规则 Δ 与复评分；有 Key 走 LLM 生成（`engine=llm`），无 Key / 超时 / 上游失败 / 输出越界一律回落抽取式（`engine=extraction`）；发布支持 webhook 与文件导出，逐次落发布记录 |
 | 索引提交 | `/indexing/submit`、`/indexing/submissions` | `indexing_submissions` | IndexNow / 百度 / Google 三种引擎；逐条结果与错误；未配置凭据返回 `INDEXING_ENGINE_NOT_CONFIGURED`，不产生提交记录 |
-| 竞品对比 | `/measurement/question-sets/{id}/competitors` | 复用 `question_sets` / `measurement_*` | 目标与竞品在同一问题上的提及、引用、排名对比，取自已有快照，不额外调用平台 |
-| 密钥轮换 | `/admin/url-seal/rotate` | `url_seal_rotations` | 新旧密钥指纹、影响/失败/跳过条数、逐条错误；不存密钥与明文；唯一活跃索引保证同一时刻只有一次轮换 |
+| 竞品对比 | `/measurement/question-sets/{id}/competitors` | 复用 `question_sets` / `measurement_*` | 目标与竞品在同一问题上的提及、引用、排名对比，取自已有快照，不额外调用平台；提及按长串优先、不重叠计数（§9.4） |
+| 密钥轮换 | `/admin/url-seal/rotate` | `url_seal_rotations` | 新旧密钥指纹、影响/失败/跳过条数、逐条错误；不存密钥与明文；唯一活跃索引保证同一时刻只有一次轮换；轮换级异常只标整条失败，不伪造不存在的错误实体 |
 
-端点、字段与错误码以 `contracts/openapi.yaml` 1.5.1 为准（43 个路径 / 153 个 schema）。
+端点、字段与错误码以 `contracts/openapi.yaml` 1.5.2 为准（44 个路径 / 153 个 schema）。
 
 ---
 
@@ -81,7 +82,7 @@
 | §5.4 | AI 四维评分（权威/结构/语义/引用） | `app/platforms/openai_compatible.py` 等适配器 Prompt | 已实现（可选） |
 | §5.5 | `Final = Prog×40% + AI×60%`，等级 S-D | `combine_scores` + `grade_for` | 已实现 |
 | §5.6 | 热点→品牌→生成→质检→发布 | `app/geo/optimize.py` + `app/rewrites` + `eval/` 评测集 | 已实现（LLM 可选） |
-| §5.7 | 竞品可见度、指数衰减 | `app/measurement/competitors.py`（竞品对比）；指数衰减未做 | 部分 |
+| §5.7 | 竞品可见度、指数衰减 | `app/measurement/competitors.py` + `app/geo/pwc.py`（长串优先、不重叠计数）；指数衰减未做 | 部分 |
 | §6 | 开源工具能力对照 | 不引入其代码，仅作能力清单参考 | — |
 
 **评分口径的硬约束**：`programmatic_score` 完全按 §5.3 计算；JSON-LD、canonical、H1 数量、alt 覆盖率等只作为诊断问题（不加减分），避免出现第二套总分。
@@ -260,7 +261,7 @@ AIGEO/
 
 ### 7.1 契约位置与版本策略
 
-- 唯一权威文件：`contracts/openapi.yaml`（OpenAPI 3.1，当前 `1.5.1`，43 个路径 / 153 个 schema）；
+- 唯一权威文件：`contracts/openapi.yaml`（OpenAPI 3.1，当前 `1.5.2`，44 个路径 / 153 个 schema）；
 - 运行时模型：`app/schemas/audit.py`（Pydantic）；
 - 一致性由 `tests/test_contract.py` 自动校验：**字段名集合不一致即 CI 失败**；
 - 只允许向后兼容变更（新增可选字段）；删字段、改语义、改类型必须升级 `/api/v2`；
@@ -312,7 +313,8 @@ AIGEO/
 | GET | `/api/v1/sites/{id}` | 站点详情与页面清单（1.5.0） | 200 / 404 |
 | PATCH | `/api/v1/sites/{id}` | 更新站点（1.5.0） | 200 / 404 / 409 |
 | DELETE | `/api/v1/sites/{id}` | 删除站点并级联页面/爬取记录（1.5.1） | 204 / 404 / 409 |
-| POST | `/api/v1/sites/{id}/crawl` | 站点级多页爬取（1.5.0，异步） | 202 / 409 |
+| POST | `/api/v1/sites/{id}/crawl` | 站点级多页爬取（1.5.0，异步） | 202 / 409，`Location` 指向爬取任务 |
+| GET | `/api/v1/sites/{id}/crawls/{crawlId}` | 爬取任务状态与计数（1.5.2） | 200 / 404 |
 | GET | `/api/v1/sites/{id}/overview` | 站点聚合分与问题页面数（1.5.0） | 200 / 404 |
 | POST | `/api/v1/rewrites` | 生成改写：diff、逐规则 Δ、复评分（1.5.0） | 201 / 404 / 422 |
 | GET | `/api/v1/rewrites` | 改写列表（1.5.0） | 200 |
@@ -348,6 +350,7 @@ AIGEO/
 | `VALIDATION_ERROR` / `AUDIT_NOT_FOUND` | 请求校验失败 / 任务不存在 | 否 |
 | `SITE_NOT_FOUND` / `SITE_DOMAIN_CONFLICT` | 站点不存在 / 域名与其他站点冲突 | 否 |
 | `CRAWL_ALREADY_RUNNING` | 站点已有 queued/running 的爬取任务 | 否 |
+| `CRAWL_NOT_FOUND` | 爬取任务不存在或不属于该站点 | 否 |
 | `REWRITE_NOT_FOUND` / `REWRITE_SOURCE_REQUIRED` | 改写不存在 / 来源参数不完整 | 否 |
 | `REWRITE_NOT_REVIEWABLE` | 已发布的改写不可变更评审结论或再次发布 | 否 |
 | `PUBLISH_TARGET_REQUIRED` | webhook 缺 URL 或文件导出缺路径 | 否 |
@@ -433,6 +436,7 @@ AIGEO/
 0009 仅做增量：`rewrites` 增加 `engine` / `llm_model` / `llm_elapsed_ms` / `publish_claimed_at`，
 `url_seal_rotations` 增加部分唯一索引 `uq_url_seal_rotations_active`（`status='running'` 至多一条），
 由数据库挡住多进程并发轮换；`site_crawls` 的 `uq_site_crawls_active` 同理约束同一站点只允许一个活跃爬取。
+1.5.2（v1.8）不新增迁移，`head` 仍为 `0009`；空库、`0006` 脏库、`0007`/`0008` 旧库均已实测可升级到 `0009` 且重复执行幂等。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
 
@@ -496,6 +500,13 @@ queued ──claim──▶ running ──成功──▶ succeeded
 
 每条未达标规则生成一条 `IssueItem`：`severity` 由失分决定（≥15 高、≥8 中、≥3 低），`suggestion` 与 `method_ref` 指向 README 的具体方法（如 Cite Sources、Statistics Addition、DAF 首段）。前端按严重度聚合展示。
 
+### 9.4 竞品与提及口径（v1.8 去重）
+
+- 品牌名、域名与别名统一摊平成「术语 → 归属品牌」表，按**长度降序**匹配，长串优先；
+- 原文做**一次不重叠扫描**：每个字符区间只归属一个品牌，`「竞品科技」` 命中后不再把其中的别名 `「竞品」` 重复计一次；
+- 命中仍需落在同一句子区间内（跨句偶然共现不计），与 `_measure_answer` 的归因粒度一致；
+- 目标与竞品用同一套匹配与聚合逻辑，竞品对比矩阵、问题集报告与快照对比共用该口径，避免同一份回答在不同页面算出不同提及数。
+
 ---
 
 ## 10. 抓取策略
@@ -540,11 +551,12 @@ queued ──claim──▶ running ──成功──▶ succeeded
 - 无硬编码密钥：平台 Key 仅从环境变量注入（`GEO_<PLATFORM>_API_KEY`）；`.env` 被 `.gitignore` 忽略；`.env.example` 只有空值。
 - SSRF 防护：URL 校验 + DNS 结果校验 + 每跳重定向复检；仅本地调试可显式放开内网。
 - 错误响应不暴露堆栈；服务端日志记录完整异常。
-- CORS 白名单来自 `CORS_ORIGINS`；Docker 部署由 nginx 同源代理。
+- CORS 白名单来自 `CORS_ORIGINS`（逗号分隔，Docker 部署由 nginx 同源代理，跨域直连时前端地址需列入）；1.5.2 起显式放行 `GET/POST/PATCH/PUT/DELETE/OPTIONS` 与 `Content-Type`、`Authorization`、`X-API-Token`、`Accept`、`Origin`、`X-Requested-With`，避免浏览器预检把写操作挡在门外；`allow_credentials=false`，鉴权走自定义头而非 Cookie。
 - 不持久化正文，只存特征、命中词与结构化诊断结果。
 - 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
 - 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`；覆盖 `sig` / `sign` / `x-signature` / `api_sig` 等变体与大小写、百分号编码形式，并覆盖 fragment（`#token=`）、分号分隔参数与 `%3B` 编码分隔符；替换只吃值本身，遇到中文标点、引号、空格、`&` 即停止，不吞后续文案。排除 `design` / `assign` 等正常词，无敏感参数时 URL 原样返回。
 - URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数。原始 URL 用 `GEO_URL_SEAL_KEY`（Fernet/AES-GCM）加密后单独存 `audits.fetch_url_sealed`；定时任务的 `site_url` / `key_pages` 同样加密存 `scheduled_tasks.target_sealed`，展示仍用 `target` 脱敏值。Worker 解密后抓取，密文列不进契约响应；解密失败按不可执行失败处理（`URL_SEAL_DECRYPT_FAILED`），不回退到脱敏地址；未配置密钥时拒绝带签名参数的诊断与定时任务（`URL_SEAL_KEY_REQUIRED`）。历史数据由迁移 `0007_redact_history` 一次性清洗，无法还原可执行地址的定时任务置 `needs_rebuild=true` 并禁用，避免继续执行必然 403 的任务。
+- 脱敏展示：脱敏内部为保持编码层级会写出 `%5BREDACTED%5D`（多层编码为 `%255B…`），序列化出口统一走 `display_url()`，只把这几层编码的 `[REDACTED]` 标记解码回可读形式，**不 unquote 其他参数**，所以 `design`、`limit` 等正常参数与无敏感参数的 URL 保持字节级不变；数据库与日志仍保存编码形式，展示与存储互不影响。
 - 平台测量单次调用有总时限（含重试与退避，`GEO_MEASUREMENT_CALL_DEADLINE_SECONDS`），超时返回 `PLATFORM_TIMEOUT` 且不继续重试。
 - 密钥轮换：`POST /admin/url-seal/rotate` 只接收新旧密钥并重加密 `audits.fetch_url_sealed` 与 `scheduled_tasks.target_sealed`，记录新旧密钥指纹与影响/失败条数；不落密钥、不落明文。并发轮换由 `url_seal_rotations` 的唯一活跃索引挡住（`URL_SEAL_ROTATE_IN_PROGRESS`），新密钥格式非法返回 `URL_SEAL_KEY_INVALID`；轮换前必须停 Worker，避免半个库用旧密钥解密。
 - 索引提交凭据同样只走环境变量；无凭据时返回 `INDEXING_ENGINE_NOT_CONFIGURED`，不落空提交记录，避免"看起来提交成功"。
@@ -584,8 +596,10 @@ make e2e         # 一条命令起 API + Worker + 前端 + 静态样本站跑端
 
 `make e2e` 由 `playwright.config.ts` 的 `webServer` 拉起 `e2e/support/stack.mjs`：临时 SQLite
 （`e2e/.tmp/web-e2e.db`）→ `app.db.init` 迁移 → API（默认 18321）→ Worker → Vite（18322）
-→ 静态样本站（18323）；就绪后把地址写入 `e2e/.tmp/run.json`，用例只读该文件、不硬编码端口，
-结束后统一回收子进程。失败保留 trace、截图与运行栈日志（`e2e/.tmp/logs`）。
+→ 静态样本站（18323）；另起一个**无凭据 API**（18324）验证索引提交/平台未配置的降级分支。
+就绪后把地址写入 `e2e/.tmp/run.json`，用例只读该文件、不硬编码端口，结束后统一回收子进程。
+失败保留 trace、截图与运行栈日志（`e2e/.tmp/logs`）。无外网时可用 `E2E_CHROMIUM_PATH` 指向系统 Chrome，
+CI 不设置该变量、使用 Playwright 自带 Chromium。
 
 ### 13.3 验证清单
 
@@ -596,11 +610,14 @@ make e2e         # 一条命令起 API + Worker + 前端 + 静态样本站跑端
 - 无 AI Key 时 `ai.mode=local_heuristic`、`weights={programmatic:1, ai:0}`；
 - 批量诊断可创建并返回批次进度；
 - 收录文件生成后可写入站点根目录，`validate` 由 404 转为三项全部通过；
-- 创建站点后 `POST /sites/{id}/crawl` 返回 202，页面清单与 `/overview` 聚合分随之更新；同一站点重复提交返回 409 `CRAWL_ALREADY_RUNNING`；
+- 站点列表有「新建站点」入口，提交后可跳到详情；改写列表有「新建改写」入口，可选择来源与九种方法；
+- 创建站点后 `POST /sites/{id}/crawl` 返回 202 且 `Location` 可轮询，`GET /sites/{id}/crawls/{crawlId}` 返回状态与计数，页面清单与 `/overview` 聚合分随之更新；同一站点重复提交返回 409 `CRAWL_ALREADY_RUNNING`，不存在的 crawlId 返回 404 `CRAWL_NOT_FOUND`；
 - 生成改写返回 diff、逐规则 Δ 与复评分；无 Key 时 `engine=extraction`，有 Key 时尝试 `engine=llm` 且失败自动回落；
 - 无引擎凭据时 `POST /indexing/submit` 返回 409 `INDEXING_ENGINE_NOT_CONFIGURED`，不产生伪造提交记录；
+- 竞品对比中同一品牌的名称与别名重叠时只计一次（如「竞品科技」不再额外计「竞品」）；
+- 带签名参数的地址在接口响应里显示 `[REDACTED]`，数据库与日志保持编码形式，无敏感参数的 URL 不变；
 - `POST /admin/url-seal/rotate` 返回影响/失败条数，并发第二次轮换被唯一索引挡住返回 409；
-- 所有测试通过，契约校验通过，`make e2e` 30 通过 / 4 跳过。
+- 所有测试通过，契约校验通过，`make e2e` 40 条全部通过（skip 门禁为 0）。
 
 ---
 
@@ -608,12 +625,12 @@ make e2e         # 一条命令起 API + Worker + 前端 + 静态样本站跑端
 
 | Job | 内容 |
 |---|---|
-| backend | Python 3.12；`ruff check`；`pytest`（解析、规则、URL、robots/抓取、队列、API 垂直链路、站点/改写/索引提交/竞品/轮换、并发与迁移、契约一致性），当前 445 条全绿 |
+| backend | Python 3.12；`ruff check`；`pytest`（解析、规则、URL、robots/抓取、队列、API 垂直链路、站点/改写/索引提交/竞品/轮换、CORS、脱敏展示、PWC 去重、并发与迁移、契约一致性），当前 455 条全绿 |
 | frontend | Node 22；`npm ci`；`tsc --noEmit` + `vite build` |
-| contract | `openapi-spec-validator` 校验 `contracts/openapi.yaml`（43 路径 / 153 schema） |
-| e2e | `needs: [backend, frontend, contract]`；安装后端与前端依赖 + Chromium；`npm run e2e` 起 API + Worker + 前端 + 静态样本站跑 Playwright（30 通过 / 4 跳过）；失败上传 `e2e/report` 与 `e2e/.tmp/logs` |
+| contract | `openapi-spec-validator` 校验 `contracts/openapi.yaml`（44 路径 / 153 schema） |
+| e2e | `needs: [backend, frontend, contract]`；安装后端与前端依赖 + Chromium；`npm run e2e` 起 API + Worker + 前端 + 静态样本站 + 无凭据 API 跑 Playwright（40 条全过）；`node e2e/support/check-skips.mjs` 读取 JUnit，存在任何 skipped 即失败；失败上传 `e2e/report` 与 `e2e/.tmp/logs` |
 
-quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全部通过后才跑 E2E，避免用端到端掩盖静态或单测问题。
+quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全部通过后才跑 E2E，避免用端到端掩盖静态或单测问题；E2E 之后再用 `check-skips` 堵住「用 skip 冒充通过」。
 
 回归红线：`scoring.breakdown` 之和必须等于 `programmatic_score`；契约字段与 Pydantic 模型必须一致；无 Key 场景必须成功产出报告；空库与已有库都必须能升到最新迁移并重复执行幂等。
 
@@ -631,22 +648,22 @@ quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全�
 
 依赖关系：P2 依赖 P1 的站点模型；P3 依赖 P2 的可见度指标；P4 依赖 P2/P3 的数据结构。
 
-当前进度（final / main 分支，v1.7.0）：P1–P4 的平台能力均已实现，P5 完成迁移与 CI 门禁。
+当前进度（final / main 分支，v1.8.0）：P1–P4 的平台能力均已实现并完成前后端联调收口，P5 完成迁移与 CI 门禁。
 
 - P1：生成与校验（`/indexing/generate`、`/indexing/validate`）、JSON-LD 生成、sitemap 同源抓取、收录复检与历史、索引提交（`/indexing/submit`、`/indexing/submissions`）均已可用；
-- P2：五种平台适配器 + 本地降级、引用抽取与 PWC、问题集/快照/报告矩阵/人工粘贴、竞品对比（`/competitors`）与前端测量页面均可用；豆包/千问网页版会话适配器仍为 experimental，签名需从浏览器注入；
-- P3：规则式改写管线与 LLM 改写回落、diff / 逐规则 Δ / 复评分、审核、三种导出与 webhook/文件发布全部可用，前端有站点清单、改写审核与发布页；
-- P4：站点级多页爬取与聚合概览、定时任务、告警已闭环；趋势页仍基于诊断记录聚合，独立趋势快照表未做；
-- P5：Alembic 迁移至 `0009`，CI 含后端/前端/契约/E2E 四道门禁；静态化与分布式限速未做。
+- P2：五种平台适配器 + 本地降级、引用抽取与 PWC（含重叠术语去重）、问题集/快照/报告矩阵/人工粘贴、竞品对比（`/competitors`）与前端测量页面均可用；豆包/千问网页版会话适配器仍为 experimental，签名需从浏览器注入；
+- P3：规则式改写管线与 LLM 改写回落、diff / 逐规则 Δ / 复评分、审核、三种导出与 webhook/文件发布全部可用，前端有站点与改写的创建入口、审核与发布页；
+- P4：站点级多页爬取（可查询爬取任务）、聚合概览、定时任务、告警已闭环；趋势页仍基于诊断记录聚合，独立趋势快照表未做；
+- P5：Alembic 迁移至 `0009`（1.5.2 无新迁移），CI 含后端/前端/契约/E2E 四道门禁且 E2E 禁止 skip；静态化与分布式限速未做。
 
 ---
 
 ## 16. 分工与契约边界
 
-- **后端**：维护 1.5.1 全部路由（`/sites` 全套含 `DELETE`、`/rewrites` 生成/审核/导出/发布、`/indexing/submit`、`/competitors`、`/admin/url-seal/rotate`）与后台任务（站点爬取、发布、轮换）；不得修改 `ScoringInfo` 语义。
-- **前端**：维护站点清单/详情/概览、改写列表/审核/导出/发布、索引提交、竞品对比与运维页；只依赖契约，不直接拼后端内部字段。
-- **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）；LLM 改写提示词与回落策略由算法与后端共同维护。
-- **测试**：维护单测、契约一致性、并发/迁移回归与 Playwright E2E（`e2e/`，30 通过 / 4 跳过）；契约测试作为合并门禁。
+- **后端**：维护 1.5.2 全部路由（`/sites` 全套含 `DELETE` 与爬取任务查询、`/rewrites` 生成/审核/导出/发布、`/indexing/submit`、`/competitors`、`/admin/url-seal/rotate`）与后台任务（站点爬取、发布、轮换）；不得修改 `ScoringInfo` 语义。
+- **前端**：维护站点清单/详情/概览与创建入口、改写列表/创建/审核/导出/发布、索引提交、竞品对比与运维页；只依赖契约，不直接拼后端内部字段。
+- **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）；LLM 改写提示词与回落策略由算法与后端共同维护；提及/竞品口径改动需同时更新 `test_pwc.py` 与竞品对比用例。
+- **测试**：维护单测、契约一致性、并发/迁移回归与 Playwright E2E（`e2e/`，40 条全过且不允许 skip）；契约测试作为合并门禁。
 - **架构师**：契约变更评审、阶段验收、性能与安全基线；`main` 与 `final` 的合并门禁执行人。
 
 协作规则：改契约 = 改 `openapi.yaml` + Pydantic 模型 + 前端类型 + 契约测试，同一 PR；任何临时方案不得绕过队列或降级原则。
@@ -664,22 +681,24 @@ quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全�
 7. 改写默认抽取式；配置平台 Key 后才尝试 LLM 生成，未在真实模型上做质量评测，仅做格式与时延护栏；
 8. 索引提交依赖各引擎凭据（IndexNow / 百度 / Google），无凭据时只做校验与配置提示，不伪造提交结果；
 9. 竞品对比取自已有快照，不额外触发平台调用；无快照时返回空矩阵而非伪造数据；
-10. E2E 覆盖七个既有页面与问题集六视图；站点、改写、索引提交、竞品的 4 条用例仍为 skip（对应功能已实现，待补 UI 端到端断言）。
+10. E2E 覆盖七个既有页面、问题集六视图与站点/改写/索引提交/竞品四个新页；`check-skips.mjs` 已把 skip 设为失败，后续新增页面必须同时补真实断言；
+11. 概览 `updated_at` 取站点与页面聚合的最近更新时间，历史爬取任务的计数以 `site_crawls` 为准，不回填到站点表；
+12. 密钥轮换期间需停 Worker（同一进程内的密钥缓存不会热更新），轮换级异常只标整条失败、不产生逐条错误实体。
 
 ---
 
-## 18. v1.7.0：main 已是完整系统
+## 18. v1.8.0：main 已是完整系统
 
 `main` 由 `final` 合入，包含 v1 骨架以来的全部能力，不再有「契约已冻结、实现待补」的悬空端点：
 
 | 维度 | 状态 |
 |---|---|
-| 契约 | `contracts/openapi.yaml` 1.5.1，43 个路径 / 153 个 schema，与 Pydantic 模型逐字段一致 |
-| 数据库 | Alembic `0001 → 0009`；空库、`0007` 旧库、`0008` 旧库均可升级到 `0009`，重复执行幂等 |
-| 后端 | 445 条 pytest 全绿，ruff 无告警；站点/改写/索引提交/竞品/轮换路由与后台任务全部实现 |
-| 前端 | `tsc --noEmit` 与 `vite build` 通过；站点、改写、索引提交、竞品、运维页面已接入 |
-| E2E | Playwright 34 条：30 通过、4 跳过（跳过项为已知待补 UI 断言） |
-| CI | GitHub Actions 四 job：backend / frontend / contract / e2e，E2E 依赖前三者通过 |
+| 契约 | `contracts/openapi.yaml` 1.5.2，44 个路径 / 153 个 schema，与 Pydantic 模型逐字段一致 |
+| 数据库 | Alembic `0001 → 0009`；空库、`0006` 脏库、`0007`/`0008` 旧库均可升级到 `0009`，重复执行幂等；1.5.2 无新迁移 |
+| 后端 | 455 条 pytest 全绿，ruff 无告警；站点/改写/索引提交/竞品/轮换路由与后台任务全部实现，含爬取任务查询、CORS 写方法放行、脱敏展示还原、竞品提及去重 |
+| 前端 | `tsc --noEmit` 与 `vite build` 通过；站点、改写（含创建入口）、索引提交、竞品、运维页面已接入真实接口 |
+| E2E | Playwright 40 条全部通过、0 skip；`check-skips.mjs` 作为门禁 |
+| CI | GitHub Actions 四 job：backend / frontend / contract / e2e，E2E 依赖前三者通过并追加 skip 检查 |
 | 无 Key 降级 | 抓取与诊断、改写、测量、索引提交在无任何外部 Key 时均给出明确降级结果，不伪造成功 |
 
 一条命令验证：

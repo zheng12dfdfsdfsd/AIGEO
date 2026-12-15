@@ -22,14 +22,18 @@ const RUN_FILE = path.join(TMP_DIR, "run.json");
 const API_PORT = Number(process.env.E2E_API_PORT || 18321);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT || 18322);
 const SITE_PORT = Number(process.env.E2E_SITE_PORT || 18323);
+const ALT_API_PORT = Number(process.env.E2E_API_NO_CREDS_PORT || 18324);
 const API_URL = `http://127.0.0.1:${API_PORT}`;
+const ALT_API_URL = `http://127.0.0.1:${ALT_API_PORT}`;
 const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 const SITE_URL = `http://127.0.0.1:${SITE_PORT}`;
+const PUBLISH_DIR = path.join(TMP_DIR, "published");
 
 const PYTHON = process.env.E2E_PYTHON || path.join(ROOT, ".venv", "bin", "python");
 const python = existsSync(PYTHON) ? PYTHON : "python3";
 
 const children = [];
+const indexnowRequests = [];
 let siteServer = null;
 let stopping = false;
 
@@ -105,10 +109,41 @@ async function resolvePath(urlPath) {
   return null;
 }
 
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf-8");
+}
+
 async function startStaticSite() {
   siteServer = createServer(async (request, response) => {
     try {
-      const found = await resolvePath(new URL(request.url || "/", SITE_URL).pathname);
+      const url = new URL(request.url || "/", SITE_URL);
+
+      // 假 IndexNow：记录请求并返回 2xx，供索引提交用例断言逐条结果。
+      if (url.pathname === "/indexnow" && request.method === "POST") {
+        const raw = await readBody(request);
+        let payload = null;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          payload = { raw };
+        }
+        indexnowRequests.push({ payload, receivedAt: new Date().toISOString() });
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ ok: true, accepted: payload?.urlList?.length ?? 0 }));
+        return;
+      }
+      if (url.pathname === "/indexnow-log" && request.method === "GET") {
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ items: indexnowRequests }));
+        return;
+      }
+
+      // 慢页面：用于稳定制造「重复抓取 409」的窗口（站点爬取串行请求）。
+      if (url.pathname === "/slow.html") await sleep(3000);
+
+      const found = await resolvePath(url.pathname);
       if (!found) {
         response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
         response.end("not found");
@@ -144,6 +179,10 @@ async function prepareSite() {
   );
   const article = await readFile(articleSource, "utf-8");
   await writeFile(path.join(SITE_ROOT, "article.html"), article, "utf-8");
+  // 长文内含 /products 站内链接，补一个可访问页面避免爬取出现 404 噪声。
+  await writeFile(path.join(SITE_ROOT, "products.html"), article, "utf-8");
+  // 慢页面内容与长文一致，只由静态服务器延迟响应，用于制造重复抓取的并发窗口。
+  await writeFile(path.join(SITE_ROOT, "slow.html"), article, "utf-8");
   // 分数变化用例通过替换同一地址的内容制造 ≥10 分的差异，初始保持长文。
   await writeFile(path.join(SITE_ROOT, "swap.html"), article, "utf-8");
 
@@ -238,6 +277,11 @@ async function main() {
     GEO_URL_SEAL_KEY: "W-0AVBqgY9zVUd18DMlb701H5MVKbiHZ0fk2tTMtkoY=",
     CORS_ORIGINS: `${WEB_URL},http://localhost:${WEB_PORT}`,
     LOG_LEVEL: "WARNING",
+    // 发布文件只允许写入临时目录，测试可直接读盘校验内容。
+    PUBLISH_ALLOWED_DIR: PUBLISH_DIR,
+    // 假 IndexNow：端点由静态样本站承接，凭据固定为测试值。
+    INDEXNOW_API_KEY: "e2e-indexnow-key",
+    INDEXNOW_ENDPOINT: `${SITE_URL}/indexnow`,
   };
 
   const backendDir = path.join(ROOT, "packages", "backend");
@@ -250,13 +294,53 @@ async function main() {
     ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(API_PORT), "--log-level", "warning"],
     { cwd: backendDir, env: backendEnv },
   );
+  // 无凭据 API：与主 API 共享同一 SQLite，只用于验证 409 且不落库。
+  start(
+    "api-no-creds",
+    python,
+    ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(ALT_API_PORT), "--log-level", "warning"],
+    {
+      cwd: backendDir,
+      env: {
+        ...backendEnv,
+        INDEXNOW_API_KEY: "",
+        BAIDU_INDEX_TOKEN: "",
+        GOOGLE_INDEXING_TOKEN: "",
+      },
+    },
+  );
   start("worker", python, ["-m", "app.worker"], { cwd: backendDir, env: backendEnv });
 
-  const webEnv = { ...process.env, VITE_API_BASE: API_URL };
+  const webEnv = {
+    ...process.env,
+    // 关闭前端 devMock，全部走真实后端接口。
+    VITE_LIVE_PLATFORM_API: "true",
+  };
+  // 前端与 API 同源：Vite 代理 /api 到后端，避免跨域并贴近生产部署形态。
+  const viteConfig = path.join(TMP_DIR, "vite.config.mjs");
+  await writeFile(
+    viteConfig,
+    `import { createRequire } from "node:module";
+const require = createRequire(${JSON.stringify(path.join(ROOT, "packages/frontend/package.json"))});
+const plugin = require("@vitejs/plugin-react");
+const react = plugin.default ?? plugin;
+export default {
+  root: ${JSON.stringify(path.join(ROOT, "packages/frontend"))},
+  plugins: [react()],
+  server: {
+    host: "127.0.0.1",
+    port: ${WEB_PORT},
+    strictPort: true,
+    proxy: { "/api": { target: ${JSON.stringify(API_URL)}, changeOrigin: true } },
+  },
+};
+`,
+    "utf-8",
+  );
   start(
     "web",
     "npm",
-    ["--prefix", path.join(ROOT, "packages", "frontend"), "run", "dev", "--", "--host", "127.0.0.1", "--port", String(WEB_PORT), "--strictPort"],
+    ["--prefix", path.join(ROOT, "packages", "frontend"), "run", "dev", "--", "--config", viteConfig],
     { cwd: ROOT, env: webEnv },
   );
 
@@ -268,14 +352,17 @@ async function main() {
       return false;
     }
   });
+  await waitFor("无凭据 API", `${ALT_API_URL}/api/v1/health/live`);
   await waitFor("前端", `${WEB_URL}/`, (body) => body.includes('id="root"'));
   await waitFor("静态样本站", `${SITE_URL}/robots.txt`);
 
   const metadata = {
     apiUrl: API_URL,
+    apiNoCredsUrl: ALT_API_URL,
     webUrl: WEB_URL,
     siteUrl: SITE_URL,
     siteRoot: SITE_ROOT,
+    publishDir: PUBLISH_DIR,
     dbPath: path.join(TMP_DIR, "web-e2e.db"),
     logsDir: LOG_DIR,
   };

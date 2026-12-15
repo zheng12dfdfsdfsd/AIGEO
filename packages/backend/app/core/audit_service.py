@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.redaction import redact_text, redact_url
+from app.core.redaction import display_url, redact_text
 from app.db.models import Audit, AuditEvent
 from app.schemas.audit import (
     AuditDetail,
@@ -30,13 +30,13 @@ def _redact_result(result: AuditResult) -> AuditResult:
     """历史结果可能存了原始 URL，序列化出口统一脱敏。"""
     return result.model_copy(
         update={
-            "url": redact_url(result.url),
-            "final_url": redact_url(result.final_url),
+            "url": display_url(result.url),
+            "final_url": display_url(result.final_url),
             "fetch": result.fetch.model_copy(
                 update={
-                    "redirect_chain": [redact_url(item) for item in result.fetch.redirect_chain],
+                    "redirect_chain": [display_url(item) for item in result.fetch.redirect_chain],
                     "robots": result.fetch.robots.model_copy(
-                        update={"robots_url": redact_url(result.fetch.robots.robots_url)}
+                        update={"robots_url": display_url(result.fetch.robots.robots_url)}
                     ),
                 }
             ),
@@ -50,7 +50,7 @@ def _summary(audit: Audit) -> AuditSummary:
         error = ErrorInfo(code=audit.error_code, message=redact_text(audit.error_message or ""))
     return AuditSummary(
         id=audit.id,
-        url=redact_url(audit.url),
+        url=display_url(audit.url),
         status=audit.status,
         stage=audit.stage,
         score=audit.score,

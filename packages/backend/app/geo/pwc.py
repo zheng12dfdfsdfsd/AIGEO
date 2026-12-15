@@ -163,37 +163,68 @@ def domain_mentioned_in_text(text: str, domains: tuple[str, ...]) -> bool:
 
 
 
+def _term_entries(
+    brand_terms: list[tuple[int, tuple[str, ...]]],
+) -> list[tuple[str, str, int]]:
+    """把多个品牌的术语摊平成 (needle, term, owner)，长串优先。"""
+    entries: list[tuple[str, str, int]] = []
+    for owner, terms in brand_terms:
+        for term in terms:
+            needle = term.strip().lower()
+            if needle:
+                entries.append((needle, term, owner))
+    entries.sort(key=lambda item: (-len(item[0]), item[0], item[2]))
+    return entries
+
+
+def _non_overlapping_matches(
+    text: str, entries: list[tuple[str, str, int]]
+) -> list[tuple[int, str, int, int, int, str]]:
+    """在原文上做一次不重叠匹配：长串优先，每个字符片段只归属一次。
+
+    返回 (owner, term, start, end, sentence_index, snippet)。重叠术语（如
+    「竞品科技」与别名「竞品」）只计最长的那一次，避免同一次出现被重复计数。
+    """
+    if not text or not entries:
+        return []
+    lowered = text.lower()
+    matches: list[tuple[int, str, int, int, int, str]] = []
+    for index, (start, end, sentence) in enumerate(sentence_spans(text)):
+        snippet = normalize_whitespace(sentence)[:80]
+        segment = lowered[start:end]
+        cursor = 0
+        while cursor < len(segment):
+            for needle, term, owner in entries:
+                if segment.startswith(needle, cursor):
+                    begin = start + cursor
+                    matches.append((owner, term, begin, begin + len(needle), index, snippet))
+                    cursor += len(needle)
+                    break
+            else:
+                cursor += 1
+    return matches
+
+
 def find_mentions(text: str, terms: tuple[str, ...]) -> tuple[MentionHit, ...]:
     """返回术语在答案中的全部命中（按字符位置升序）。
 
     归因粒度与 ``_measure_answer`` 一致：命中必须落在同一句子区间内，
-    跨句的偶然共现不计入；同一术语的多次出现分别计数。
+    跨句的偶然共现不计入；同一术语的多次出现分别计数。品牌名与别名重叠时
+    只保留最长匹配，保证同一次出现不被重复计数。
     """
     if not text or not terms:
         return ()
-    lowered = text.lower()
-    hits: list[MentionHit] = []
-    for index, (start, end, sentence) in enumerate(sentence_spans(text)):
-        snippet = normalize_whitespace(sentence)[:80]
-        for term in terms:
-            needle = term.strip().lower()
-            if not needle:
-                continue
-            cursor = lowered.find(needle)
-            while cursor != -1:
-                if start <= cursor < end:
-                    hits.append(
-                        MentionHit(
-                            term=term,
-                            start=cursor,
-                            end=cursor + len(term),
-                            sentence_index=index,
-                            snippet=snippet,
-                        )
-                    )
-                cursor = lowered.find(needle, cursor + len(needle))
-    hits.sort(key=lambda item: (item.start, item.term))
-    return tuple(hits)
+    matches = _non_overlapping_matches(text, _term_entries([(0, tuple(terms))]))
+    return tuple(
+        MentionHit(
+            term=term,
+            start=start,
+            end=end,
+            sentence_index=sentence_index,
+            snippet=snippet,
+        )
+        for _owner, term, start, end, sentence_index, snippet in matches
+    )
 
 
 @dataclass(frozen=True)
@@ -224,31 +255,43 @@ def rank_brands(
     answer: AnswerInput,
     brands: tuple[TargetProfile, ...] | list[TargetProfile],
 ) -> tuple[BrandPosition, ...]:
-    """按首次出现位置给多个品牌排序，返回与入参同序的位置信息。"""
+    """按首次出现位置给多个品牌排序，返回与入参同序的位置信息。
+
+    所有品牌共享一次不重叠匹配：重叠品牌/别名只归属最长术语，避免同一次
+    出现同时抬高多个品牌的提及次数与排名。
+    """
     text = answer.answer or ""
     citations = tuple(answer.citations or ())
-    measured: list[tuple[TargetProfile, tuple[MentionHit, ...], bool]] = []
-    for brand in brands:
-        mentions = find_mentions(text, brand.terms)
-        cited = any(_citation_points_to_target(entry, brand) for entry in citations)
-        measured.append((brand, mentions, cited))
+    brand_list = list(brands)
+    entries = _term_entries(
+        [(index, brand.terms) for index, brand in enumerate(brand_list)]
+    )
+    grouped: list[list[tuple[int, str, int, int, int, str]]] = [
+        [] for _ in brand_list
+    ]
+    for match in _non_overlapping_matches(text, entries):
+        grouped[match[0]].append(match)
 
+    cited = [
+        any(_citation_points_to_target(entry, brand) for entry in citations)
+        for brand in brand_list
+    ]
     mentioned = [
-        (brand.name, mentions[0].start, len(mentions))
-        for brand, mentions, _ in measured
-        if mentions
+        (brand.name, hits[0][2], len(hits))
+        for brand, hits in zip(brand_list, grouped, strict=True)
+        if hits
     ]
     mentioned.sort(key=lambda item: (item[1], -item[2], item[0]))
     rank_by_name = {name: index for index, (name, _, _) in enumerate(mentioned, start=1)}
 
     positions: list[BrandPosition] = []
-    for brand, mentions, cited in measured:
+    for brand, hits, is_cited in zip(brand_list, grouped, cited, strict=True):
         positions.append(
             BrandPosition(
                 brand=brand.name,
-                first_start=mentions[0].start if mentions else None,
-                mention_count=len(mentions),
-                cited=cited,
+                first_start=hits[0][2] if hits else None,
+                mention_count=len(hits),
+                cited=is_cited,
                 rank=rank_by_name.get(brand.name),
             )
         )

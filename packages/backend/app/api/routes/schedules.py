@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query, Response
 from app.api.errors import ApiError
 from app.config import get_settings
 from app.core.audit_service import as_utc
-from app.core.redaction import redact_url
+from app.core.redaction import display_url, redact_url
 from app.core.url_seal import (
     UrlSealError,
     is_redacted_url,
@@ -45,8 +45,8 @@ def _summary(task: ScheduledTask) -> ScheduleSummary:
     return ScheduleSummary(
         id=task.id,
         kind=task.kind,
-        site_url=redact_url(raw_site) if raw_site else None,
-        key_pages=[redact_url(item) for item in target.get("key_pages") or []],
+        site_url=display_url(raw_site) if raw_site else None,
+        key_pages=[display_url(item) for item in target.get("key_pages") or []],
         question_set_id=target.get("question_set_id"),
         platforms=list(target.get("platforms") or []),
         label=target.get("label"),

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.core.audit_service import as_utc
-from app.core.redaction import redact_text, redact_url
+from app.core.redaction import display_url, redact_text, redact_url
 from app.core.url_seal import UrlSealError, is_redacted_url, open_sealed_url
 from app.core.urls import normalize_url
 from app.crawler.errors import CrawlError, InvalidUrlError
@@ -83,7 +83,7 @@ def serialize_summary(rewrite: Rewrite) -> RewriteSummary:
         id=rewrite.id,
         source_type=rewrite.source_type,
         audit_id=rewrite.audit_id,
-        page_url=redact_url(rewrite.page_url) if rewrite.page_url else None,
+        page_url=display_url(rewrite.page_url) if rewrite.page_url else None,
         site_id=rewrite.site_id,
         status=rewrite.status,
         methods=list(rewrite.methods or []),
@@ -452,7 +452,7 @@ async def publish_rewrite(
         rewrite_id=rewrite_id,
         method=payload.method,
         status=status,
-        target=target,
+        target=display_url(target),
         http_status=http_status,
         artifact_path=artifact_path,
         error_code=error_code,

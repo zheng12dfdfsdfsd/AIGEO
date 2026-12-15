@@ -10,6 +10,7 @@ import type {
   MeasurementAnswerItem,
   MeasurementSource,
   MeasurementStatus,
+  RewriteEngine,
   RewriteMethod,
   RewriteStatus,
   ScheduleKind,
@@ -338,7 +339,7 @@ export function missingPlatformEnvVars(platform: string, reason: string | null):
   return keys;
 }
 
-// 站点（契约 1.5.0）
+// 站点（契约 1.5.1）
 export const SITE_PAGE_STATUS_LABELS: Record<SitePageStatus, string> = {
   pending: "待抓取",
   crawling: "抓取中",
@@ -369,7 +370,12 @@ export function siteStatusClass(status: SitePageStatus): string {
   }
 }
 
-// 改写（契约 1.5.0）
+// 改写（契约 1.5.1）
+export const REWRITE_ENGINE_LABELS: Record<RewriteEngine, string> = {
+  extraction: "规则提取",
+  llm: "大模型",
+};
+
 export const REWRITE_METHOD_LABELS: Record<RewriteMethod, string> = {
   cite_sources: "引用权威来源",
   quotation_addition: "嵌入权威引语",
@@ -381,6 +387,8 @@ export const REWRITE_METHOD_LABELS: Record<RewriteMethod, string> = {
   unique_words: "独特词汇",
   keyword_stuffing: "关键词堆砌",
 };
+
+export const REWRITE_METHODS = Object.keys(REWRITE_METHOD_LABELS) as RewriteMethod[];
 
 export const REWRITE_STATUS_LABELS: Record<RewriteStatus, string> = {
   draft: "待审核",
@@ -402,7 +410,7 @@ export function rewriteStatusClass(status: RewriteStatus): string {
   }
 }
 
-// 索引提交（契约 1.5.0）
+// 索引提交（契约 1.5.1）
 export const INDEXING_ENGINE_LABELS: Record<IndexingEngine, string> = {
   indexnow: "IndexNow",
   baidu: "百度",

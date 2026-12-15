@@ -83,9 +83,19 @@ def test_site_crawl_enqueue_and_worker(client, sample_site: str) -> None:
 
     first = client.post(f"/api/v1/sites/{site_id}/crawl", json={"max_depth": 1})
     assert first.status_code == 202
-    assert first.headers["Location"] == f"/api/v1/sites/{site_id}"
     crawl_id = first.json()["id"]
+    assert first.headers["Location"] == (
+        f"/api/v1/sites/{site_id}/crawls/{crawl_id}"
+    )
     assert first.json()["status"] == "queued"
+
+    task = client.get(f"/api/v1/sites/{site_id}/crawls/{crawl_id}")
+    assert task.status_code == 200
+    assert task.json()["id"] == crawl_id
+    assert task.json()["status"] == "queued"
+    missing_task = client.get(f"/api/v1/sites/{site_id}/crawls/missing")
+    assert missing_task.status_code == 404
+    assert missing_task.json()["error"]["code"] == "CRAWL_NOT_FOUND"
 
     duplicate = client.post(f"/api/v1/sites/{site_id}/crawl", json={})
     assert duplicate.status_code == 409
@@ -128,6 +138,23 @@ def test_site_crawl_not_found(client) -> None:
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "SITE_NOT_FOUND"
     assert client.get("/api/v1/sites/missing/overview").status_code == 404
+
+
+def test_site_overview_updated_at_advances_after_crawl(
+    client, sample_site: str
+) -> None:
+    created = _create(client, sample_site).json()
+    site_id = created["id"]
+    crawl_id = client.post(
+        f"/api/v1/sites/{site_id}/crawl", json={"max_depth": 1}
+    ).json()["id"]
+    with session_scope() as session:
+        assert claim_next_site_crawl(session) == crawl_id
+    asyncio.run(SiteCrawlRunner(get_settings()).execute(crawl_id))
+
+    overview = client.get(f"/api/v1/sites/{site_id}/overview").json()
+    assert overview["updated_at"] > created["created_at"]
+    assert overview["updated_at"] >= overview["last_crawled_at"]
 
 
 def test_delete_site_cascades_pages_and_crawls(client, sample_site: str) -> None:
