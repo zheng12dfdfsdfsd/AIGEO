@@ -275,6 +275,49 @@ def _descriptor(file: _GeneratedFile) -> dict:
     }
 
 
+def _manifest_bytes(manifest: dict) -> bytes:
+    return (
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+
+
+def manifest_self_sha256(manifest: dict) -> str:
+    """manifest 自身条目的 sha256 口径：把该条目的 sha256 置空后重新序列化再取摘要。
+
+    序列化参数固定为 ``ensure_ascii=False, indent=2, sort_keys=True`` 且末尾换行；
+    下载与生成使用同一口径，可在不解压 manifest 的情况下复算校验。
+    """
+    clone = json.loads(json.dumps(manifest, ensure_ascii=False))
+    for item in clone.get("files") or []:
+        if isinstance(item, dict) and item.get("self_reference"):
+            item["sha256"] = ""
+    return sha256_bytes(_manifest_bytes(clone))
+
+
+def _build_manifest(manifest: dict, payload: list[dict]) -> tuple[dict, bytes]:
+    """把 manifest.json 自身列入 files，并计算可复算的 self-reference sha256。"""
+    entry = {
+        "path": "manifest.json",
+        "kind": "manifest",
+        "sha256": "0" * 64,
+        "size": 0,
+        "source_url": None,
+        "self_reference": True,
+    }
+    manifest["files"] = [*payload, entry]
+    # size 是最终文件字节数；先用 64 位占位 sha 稳定长度，再写入真实摘要。
+    for _ in range(8):
+        size = len(_manifest_bytes(manifest))
+        if entry["size"] == size:
+            break
+        entry["size"] = size
+    entry["sha256"] = manifest_self_sha256(manifest)
+    data = _manifest_bytes(manifest)
+    if entry["size"] != len(data) or manifest_self_sha256(manifest) != entry["sha256"]:
+        raise RuntimeError("manifest 自引用 sha256 复算校验失败")
+    return manifest, data
+
+
 def _diff_summary(current: list[dict], previous: list[dict] | None) -> dict:
     before = {str(item.get("path")): str(item.get("sha256")) for item in previous or []}
     after = {str(item.get("path")): str(item.get("sha256")) for item in current}
@@ -378,9 +421,7 @@ async def run_generation(artifact_id: str, settings: Settings | None = None) -> 
             "files": descriptors,
             "skipped_pages": skipped_pages,
         }
-        manifest_bytes = (
-            json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        ).encode("utf-8")
+        manifest, manifest_bytes = _build_manifest(manifest, descriptors)
         manifest_file = _GeneratedFile(
             path="manifest.json",
             kind="manifest",
@@ -388,7 +429,7 @@ async def run_generation(artifact_id: str, settings: Settings | None = None) -> 
             source_url=None,
         )
         all_files.append(manifest_file)
-        descriptors.append(_descriptor(manifest_file))
+        descriptors = list(manifest["files"])
 
         base = artifact_base_dir(settings, str(site_id), version)
         _write_files(base, all_files)
@@ -572,18 +613,40 @@ def serialize_detail(artifact: StaticArtifact) -> StaticArtifactDetail:
 
 
 def build_download(settings: Settings, artifact: StaticArtifact) -> ZipBundle:
-    """按 manifest 逐文件校验后流式打包；路径越界或摘要不符一律失败。"""
+    """按 manifest 逐文件校验后流式打包；路径越界或摘要不符一律失败。
+
+    manifest.json 自身按 self_reference 口径复算（sha256 置空后序列化再取摘要），
+    其余文件按普通 sha256 校验。
+    """
     if artifact.status != _READY:
         raise ArtifactNotReady("产物尚未就绪")
     base = artifact_base_dir(settings, artifact.site_id, artifact.version)
     sources: list[tuple[str, Path, str]] = []
+    manifest_check: tuple[Path, str, int] | None = None
     for item in artifact.files or []:
         relative = str(item.get("path") or "")
         try:
             target = ensure_within(base, relative)
         except ArtifactPathError as exc:
             raise ArtifactNotReady(str(exc)) from exc
-        sources.append((relative, target, str(item.get("sha256") or "")))
+        expected = str(item.get("sha256") or "")
+        if item.get("self_reference"):
+            if relative != "manifest.json":
+                raise ArtifactNotReady("manifest 自引用条目路径非法")
+            manifest_check = (target, expected, int(item.get("size") or 0))
+            # 自身摘要不是文件字节摘要，跳过通用校验，改用 self-reference 口径。
+            sources.append((relative, target, ""))
+        else:
+            sources.append((relative, target, expected))
+    if manifest_check is not None:
+        target, expected, size = manifest_check
+        try:
+            raw = target.read_bytes()
+            parsed = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            raise ArtifactNotReady("manifest.json 缺失或不是合法 JSON") from exc
+        if len(raw) != size or manifest_self_sha256(parsed) != expected:
+            raise ArtifactNotReady("manifest.json 自引用 sha256 校验失败")
     temp = new_temp_zip(Path(settings.artifacts_dir).resolve() / "tmp")
     try:
         return write_zip(temp, sources)
@@ -603,6 +666,7 @@ __all__ = [
     "create_artifact",
     "get_artifact",
     "list_artifacts",
+    "manifest_self_sha256",
     "run_generation",
     "serialize_detail",
     "serialize_summary",

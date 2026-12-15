@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 import uuid
 import zipfile
 
 from app.artifacts.models import StaticArtifact
+from app.artifacts.service import manifest_self_sha256
 from app.config import get_settings
 from app.core.queue import claim_next_site_crawl
 from app.db.session import session_scope
@@ -77,10 +79,24 @@ def test_static_generate_manifest_sha256_and_zip(client, sample_site: str) -> No
         names = set(archive.namelist())
         assert paths <= names
         manifest = payload["manifest"]
+        assert manifest == json.loads(archive.read("manifest.json"))
+        self_entries = [
+            item for item in manifest["files"] if item.get("self_reference")
+        ]
+        assert len(self_entries) == 1
+        self_entry = self_entries[0]
+        assert self_entry["path"] == "manifest.json"
         for item in payload["files"]:
             content = archive.read(item["path"])
-            assert hashlib.sha256(content).hexdigest() == item["sha256"]
             assert len(content) == item["size"]
+            if item["path"] == "manifest.json":
+                # 自身条目按 self-reference 口径复算，而不是文件字节摘要。
+                assert hashlib.sha256(content).hexdigest() != item["sha256"]
+                assert (
+                    manifest_self_sha256(json.loads(content)) == item["sha256"]
+                )
+            else:
+                assert hashlib.sha256(content).hexdigest() == item["sha256"]
         assert manifest["skipped_pages"] == []
 
 

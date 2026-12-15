@@ -702,7 +702,7 @@ queued ──claim──▶ running ──成功──▶ succeeded
 - 告警外发凭据（1.6.0）：邮箱密码与 webhook secret 以 Fernet 密封存 `alert_channels.secret_sealed`，接口只回显 `secret_configured` 与 `secret_fingerprint`（密文 SHA-256 前 16 位），`config` 里只放主机/端口/发件人/收件人/URL/头名称；日志与错误信封同样走脱敏。
 - 外发 SSRF（1.6.0）：webhook 目标解析后做私网/回环/链路本地/元数据地址拦截（与抓取共用地址校验），命中且不在 `ALERT_DELIVERY_TARGET_ALLOWLIST` 时返回 `DELIVERY_TARGET_BLOCKED` 且不发起请求；重定向不跟随，避免跳转到内网。
 - 外发签名与去重（1.6.0）：webhook 带 `X-GEO-Signature: t=<unix>,v1=<hmac>`，签名串为 `<t>.<body>`，接收方可校验时间窗防重放；同一告警同一渠道默认 5 分钟去重，`alert_deliveries.dedup_key` 唯一索引兜底，命中记 `skipped` 而不是静默丢弃；失败按指数退避（默认 3 次）并记录 `next_retry_at`。
-- 静态产物完整性（1.6.0）：`manifest.json` 记录每个文件的 sha256、大小、生成时间与来源页面；下载前逐文件校验，zip 响应另带 `X-Artifact-Sha256`；产物只包含公开页面内容，不写入凭据、Cookie 或签名参数，URL 一律走脱敏/`display_url()`。
+- 静态产物完整性（1.6.0）：`manifest.json` 记录每个文件的 sha256、大小、生成时间与来源页面，并把 `manifest.json` 自身也列入 `files`（该条目带 `self_reference: true`）；自身条目的 sha256 口径固定为「把该条目的 `sha256` 字段置空后重新序列化再取摘要」，序列化参数为 `ensure_ascii=False, indent=2, sort_keys=True` 且末尾换行，生成后会按同一口径复算一次；下载前其余文件按普通 sha256 逐文件校验、manifest 自身按 self-reference 口径校验，zip 响应另带 `X-Artifact-Sha256`；产物只包含公开页面内容，不写入凭据、Cookie 或签名参数，URL 一律走脱敏/`display_url()`。
 - 测量幂等：同一问题集最多一个 `queued/running` 快照，由部分唯一索引 `uq_measurement_snapshots_active` 兜底，重复提交复用快照并返回 `Idempotent-Replay: true`。
 - SSE 中断标记：`measurement_runs.truncated` 与 `measurement_answers.truncated` 落库，快照/单元格状态为 `partial`，前端显示“中断/不完整”。
 - 健康检查同时做读探针与事务内写探针；数据库只读时返回 503，并区分 `readable` / `writable`。
