@@ -16,12 +16,23 @@ export interface StackInfo {
 
 let cached: StackInfo | null = null;
 
-/** 读取 stack.mjs 写入的运行栈元数据（端口、站点目录、数据库路径）。 */
+/**
+ * 读取 stack.mjs 写入的运行栈元数据（端口、站点目录、数据库路径）。
+ * webServer 以 Vite 地址判定就绪，早于栈写完 run.json，因此这里做有界同步重试。
+ */
 export function stack(): StackInfo {
   if (cached) return cached;
   const file = path.resolve(process.cwd(), "e2e", ".tmp", "run.json");
-  cached = JSON.parse(readFileSync(file, "utf-8")) as StackInfo;
-  return cached;
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      cached = JSON.parse(readFileSync(file, "utf-8")) as StackInfo;
+      return cached;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
 }
 
 export interface ConsoleGuard {

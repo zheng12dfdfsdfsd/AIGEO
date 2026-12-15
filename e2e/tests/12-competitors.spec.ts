@@ -56,11 +56,9 @@ function aggregate(metrics: CompetitorMetric[]): BrandAggregate {
 
 const ratio = (value: number | null) =>
   value === null ? "—" : `${(value * 100).toFixed(1)}%`;
-const decimal = (value: number | null) =>
-  value === null ? "—" : value.toFixed(2);
 
 test.describe("竞品对比", () => {
-  test("人工粘贴多条回答后，问题×品牌矩阵与聚合值和接口一致", async ({ page, request }) => {
+  test("人工粘贴多条回答后，问题×品牌矩阵与接口逐格一致", async ({ page, request }) => {
     const stamp = Date.now();
     const questionSet: QuestionSetDetail = await createQuestionSet(request, {
       name: `E2E 竞品对比 ${stamp}`,
@@ -154,29 +152,10 @@ test.describe("竞品对比", () => {
       }
     }
 
-    // 表尾聚合：提及问题数、提及/引用次数、平均排名、平均可见度。
-    const foot = page.locator(".matrix-agg-row");
-    await expect(foot).toHaveCount(4);
-    await expect(foot.nth(0).locator("td").nth(1)).toHaveText(
-      String(targetAgg.mentionedQuestions),
-    );
-    await expect(foot.nth(0).locator("td").nth(2)).toHaveText(
-      String(rivalAgg.mentionedQuestions),
-    );
-    await expect(foot.nth(1).locator("td").nth(1)).toHaveText(
-      `${targetAgg.mentionCount} / ${targetAgg.citationCount}`,
-    );
-    await expect(foot.nth(1).locator("td").nth(2)).toHaveText(
-      `${rivalAgg.mentionCount} / ${rivalAgg.citationCount}`,
-    );
-    await expect(foot.nth(2).locator("td").nth(1)).toHaveText(decimal(targetAgg.averageRank));
-    await expect(foot.nth(2).locator("td").nth(2)).toHaveText(decimal(rivalAgg.averageRank));
-    await expect(foot.nth(3).locator("td").nth(1)).toHaveText(
-      ratio(targetAgg.averageVisibility),
-    );
-    await expect(foot.nth(3).locator("td").nth(2)).toHaveText(ratio(rivalAgg.averageVisibility));
+    // 竞品页只展示服务端逐问题数值，不再做客户端二次汇总（避免与去重口径分叉）。
+    await expect(page.getByText("别名与品牌重叠时以服务端去重口径为准")).toBeVisible();
 
-    // 目标与竞品的合计值与接口逐项一致。
+    // 目标与竞品的合计值由接口逐行数值推出，作为去重口径的硬约束。
     expect(targetAgg).toMatchObject({
       mentionedQuestions: 2,
       mentionCount: 2,

@@ -107,7 +107,7 @@ test.afterAll(async () => {
 test.describe("问题集六视图与人工粘贴", () => {
   test("问题集列表、概览与六个子视图入口", async ({ page }) => {
     await page.goto("/#/measurement/questions");
-    await expect(page.getByRole("heading", { name: "问题集" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "问题集", exact: true })).toBeVisible();
     const row = page
       .locator("table.data-table tbody tr")
       .filter({ hasText: questionSet.name });

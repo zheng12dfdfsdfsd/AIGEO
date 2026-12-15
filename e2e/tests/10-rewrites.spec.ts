@@ -93,7 +93,7 @@ test.describe("改写与发布", () => {
 
     const deltaRows = page.locator(".rule-delta-table tbody tr");
     await expect(deltaRows).toHaveCount(rewrite.rule_deltas.length);
-    await expect(page.getByText(`${rewrite.rule_deltas.length} 条规则发生变化`)).toBeVisible();
+    await expect(page.getByText(`${rewrite.rule_deltas.length} 条规则评分`)).toBeVisible();
     const firstDelta = rewrite.rule_deltas[0];
     const firstDeltaRow = deltaRows.filter({ hasText: firstDelta.rule_name });
     await expect(firstDeltaRow.locator("td").nth(1)).toHaveText(String(firstDelta.before));
