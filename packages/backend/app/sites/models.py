@@ -5,7 +5,7 @@
     sites 1─N site_crawls（每次站点级多页爬取的后台任务）
     sites N─1 question_sets（默认目标问题集，删除时置空）
 
-表结构由 Alembic ``20261215_0008_platform_complete`` 创建。
+表结构由 Alembic ``20261215_0008_platform_complete`` 创建，``20261215_0009`` 扩展。
 """
 
 from __future__ import annotations

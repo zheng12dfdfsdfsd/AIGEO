@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -45,4 +45,14 @@ class UrlSealRotation(Base):
         DateTime(timezone=True), nullable=False, default=utcnow
     )
 
-    __table_args__ = (Index("ix_url_seal_rotations_created", "created_at"),)
+    __table_args__ = (
+        Index("ix_url_seal_rotations_created", "created_at"),
+        # 唯一活跃记录：多进程并发轮换时，只有一条 status='running' 能写入。
+        Index(
+            "uq_url_seal_rotations_active",
+            "status",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )

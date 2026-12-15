@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit_service import add_event
 from app.db.models import Audit, BatchJob, WorkerHeartbeat
+from app.sites.models import SiteCrawl
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,30 @@ def recover_stale_jobs(session: Session, lease_seconds: float, max_attempts: int
         session.commit()
         logger.warning("接管 %s 个租约过期任务", recovered)
     return recovered
+
+
+def claim_next_site_crawl(session: Session) -> str | None:
+    """原子抢占一个待执行的站点爬取任务；无租约续期，靠 stale 超时恢复。"""
+    ids = list(
+        session.scalars(
+            select(SiteCrawl.id)
+            .where(SiteCrawl.status == "queued")
+            .order_by(SiteCrawl.created_at)
+            .limit(10)
+        )
+    )
+    now = _now()
+    for crawl_id in ids:
+        result = session.execute(
+            update(SiteCrawl)
+            .where(SiteCrawl.id == crawl_id, SiteCrawl.status == "queued")
+            .values(status="running", started_at=now)
+        )
+        if result.rowcount == 1:
+            session.commit()
+            return crawl_id
+        session.rollback()
+    return None
 
 
 def heartbeat(session: Session, worker_id: str, status: str) -> None:

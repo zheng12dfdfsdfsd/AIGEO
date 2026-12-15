@@ -129,9 +129,16 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert "uq_site_pages_site_url" in {
         constraint["name"] for constraint in inspector.get_unique_constraints("site_pages")
     }
+    # 0009：LLM 引擎观测字段、发布条件更新占位与唯一活跃轮换索引。
+    assert {"engine", "llm_model", "llm_elapsed_ms", "publish_claimed_at"} <= {
+        column["name"] for column in inspector.get_columns("rewrites")
+    }
+    assert "uq_url_seal_rotations_active" in {
+        index["name"] for index in inspector.get_indexes("url_seal_rotations")
+    }
     with create_engine(url).connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
-            "20261215_0008"
+            "20261215_0009"
         )
 
 
