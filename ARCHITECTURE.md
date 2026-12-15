@@ -1,6 +1,6 @@
 # AIGEO 平台架构设计
 
-> 状态：v2.0.0 全栈可用（整站递归爬取、告警外发、静态预生成、可见度趋势与收录打包全部落地）
+> 状态：v2.0.1 全栈可用（v2.0.0 三块新能力 + 验收修复 D1–D6）
 > 契约版本：API `v1` / OpenAPI `1.6.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
@@ -862,3 +862,24 @@ make frontend-build && make e2e
 ```
 
 尚未覆盖的能力集中在 §1.4 与 §17：账号体系、产物托管/Cache、分布式限速与调度、真实平台 Key 下的生成质量评测，以及 SMTP 真实送达验收。
+
+---
+
+## 19. v2.0.1：验收缺陷修复（D1–D6）
+
+v2.0.0 验收提出 6 个缺陷，按「先修高、再补回归、最后统一门禁」处理；本版本**不改契约主体、不新增迁移**，修复全部落到既有模块：
+
+| 编号 | 严重度 | 现象 | 修复 | 回归断言 |
+|---|---|---|---|---|
+| D1 | 高 | 增量重爬绕过过滤：`_seed_known_pages` 把已知页面直接塞进 frontier，`include/exclude`、`max_urls`、深度与去重全部失效，被排除的页面二次抓取仍会请求 | 已知页面统一走 `_enqueue`，与首次发现共用同源/去重/深度/include/exclude/max_urls 校验；robots 仍由抓取器逐 URL 判定 | `test_full_crawl`：带 exclude 规则的二次抓取，被排除页面的请求数为 0 |
+| D2 | 低 | `manifest.json` 未把自身列入 `files`，下载校验清单与实际包内容不一致 | 自身列入 `files` 且条目标 `self_reference: true`；自校验口径见下 | `test_artifacts`：逐文件复算并覆盖 manifest 自身 |
+| D3 | 中 | 打开回答详情 / 快照详情返回 500：`RequestRecord.temperature/max_tokens` 为必填整数，Gemini 等非 OpenAI 协议与历史数据缺字段时校验失败 | 契约与 Pydantic 均改为可空；`RequestRecord` 按平台解析——Gemini 取 `generationConfig.temperature` / `generationConfig.maxOutputTokens`，其余取顶层字段 | `test_measurement`：Gemini 本地 mock 落库后列表与快照详情均 200 |
+| D4 | 中 | `GEO_GEMINI_*` / `GEO_CHATGPT_*` 未进入统一配置源，写在 `.env` 里对适配器不生效（只有进程环境变量生效） | Key / BaseURL / Model 全部纳入 `Settings` 与 `settings_env()`；默认模型改为 `gemini-2.5-flash` / `gpt-4.1-mini` 并注明可按账号可用型号覆盖 | `test_platform_env_config`：`.env` 生效、无 Key 不发起请求 |
+| D5 | 中 | IndexNow 的 `keyLocation` 写死 `https://`，http 站点提交的 key 地址不可达 | 按 `(scheme, netloc)` 分组，`keyLocation` 使用站点真实 scheme | `test_indexing_submit`：http/https 两种载荷各自正确 |
+| D6 | 中 | `docker-compose.yml` 的 `x-backend-env` 同一 mapping 内重复了 8 个 `ALERT_*` 键（后者覆盖前者，配置易漂移） | 删除重复块，键只保留一处 | `test_compose_duplicates`：`yaml.compose` 递归校验**任意层级**无重复键；本机有 docker 时再跑 `docker compose config --quiet`（无 docker 环境该用例为 skip，不算通过） |
+
+**manifest 自校验口径（D2）**：`manifest.json` 自身条目的 sha256 = 把该条目的 `sha256` 字段置空后，按 `ensure_ascii=False, indent=2, sort_keys=True` 加末尾换行重新序列化再取摘要；生成后立即按同一口径复算一次，下载时其余文件走普通字节摘要校验、manifest 自身走 self-reference 口径校验，zip 响应仍带 `X-Artifact-Sha256` 覆盖整包。
+
+**平台默认模型（D4）**：Gemini `gemini-2.5-flash`、ChatGPT `gpt-4.1-mini`，两者都只是「示例默认值」，随账号可用型号用 `GEO_GEMINI_MODEL` / `GEO_CHATGPT_MODEL` 覆盖；BaseURL 默认官方地址，可用 `GEO_GEMINI_BASE_URL` / `GEO_CHATGPT_BASE_URL` 指向代理或兼容网关。无 Key 时这两个平台在能力列表里仍是未配置状态，不发起任何请求。
+
+**迁移**：本版本无新增 revision，`alembic heads` 仍为 `20261215_0010`；`test_migrations` 继续覆盖空库、0009 旧库、幂等与回滚。
