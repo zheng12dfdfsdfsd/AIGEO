@@ -1,0 +1,692 @@
+# AIGEO 平台架构设计
+
+> 状态：v1.7.0 完整系统（站点 / 改写 / 索引提交 / 竞品 / 轮换全链路 + E2E + CI）
+> 契约版本：API `v1` / OpenAPI `1.5.1`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 方法论唯一来源：仓库根目录 `README.md`
+> 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
+
+---
+
+## 1. 目标与范围
+
+### 1.1 平台最终能力
+
+按 README 的方法论，平台最终要完成四件事：
+
+1. **诊断**：检测站点在各 AI 平台（ChatGPT、Perplexity、Gemini、豆包等）上的可见性与引用情况；
+2. **优化**：基于诊断结果生成优化方案，并能应用改写（对应 README §2 的 9 种方法与 §5.6 的 5 步 Pipeline）；
+3. **收录**：管理 `robots.txt`、`sitemap.xml`、`llms.txt`，校验 JSON-LD 与索引状态（README §4 Layer 1）；
+4. **监测**：按问题集持续监测排名与引用趋势（README §1 PWC 指标、§5.7 竞品态势）。
+
+### 1.2 本阶段（v1 骨架）范围
+
+- 单仓多包骨架：后端 API、异步 Worker、数据库初始化、前端入口、Docker Compose、健康检查、CI；
+- **一条最小垂直链路**：输入 URL → 抓取 → 解析 → README §5.3 程序化规则评分 → 返回可展示诊断结果；
+- AI 调用做成可插拔适配器；**没有 API Key 时降级为本地规则，全链路仍可跑通**；
+- 冻结 v1 接口契约，前后端与算法可并行开发。
+
+### 1.3 集成阶段已补范围（v1.1）
+
+- 批量诊断（`/batches`，逐条校验并返回 rejected）、失败重试、任务租约、队列指标、可选鉴权与入站限流；
+- Alembic 迁移；
+- 品牌可见性测量：问题集、平台运行、快照、报告矩阵、人工粘贴回答，以及前端问题集/矩阵/对比页面；
+- 网页版会话适配器 `doubao_web` / `qwen_web`（SSE、串行限速、熔断、签名环境变量注入，标记 experimental）；
+- 收录文件生成与校验（llms.txt / sitemap.xml / robots.txt）；
+- 九种方法覆盖度诊断、PWC 引用加权、规则式改写管线与评测集；
+- 多平台适配器（Perplexity / 豆包 / Kimi / OpenAI 兼容）与无 Key 降级；
+- 定时任务闭环：收录定时复检、问题集定时监测（无 Key 记为 skipped）、变化告警与已读；
+- 收录复检历史、JSON-LD 生成、sitemap 同源抓取；
+- 前端报告、趋势、收录（含复检历史与详情）、批量、定时任务、告警、控制台监测卡，以及测量页面。
+
+### 1.4 仍未做
+
+- 真实平台调用需要 Key，默认只跑本地规则；
+- 账号体系（单租户、可选 API Token 鉴权）；
+- 静态预生成与 Cache 层（README §4 Layer 3）；
+- 多 Worker 下的分布式限速与分布式调度。
+
+### 1.5 v1.6 → v1.7 已落范围（契约 + 数据模型 + 业务实现）
+
+按「契约先行、再补实现」两阶段推进平台完整化：
+
+- v1.6（契约 1.5.0 / 迁移 0008）：只写契约、Pydantic 模型、表结构与迁移，不写业务路由；
+- v1.7（契约 1.5.1 / 迁移 0009）：后端补全全部路由与后台任务，前端接入全部页面，E2E 与 CI 覆盖，`main` 成为完整可运行系统。
+
+| 能力 | 端点 | 表 | 实现要点 |
+|---|---|---|---|
+| 站点 | `/sites` 全套（含 `DELETE`）、`/sites/{id}/crawl`、`/sites/{id}/overview` | `sites` / `site_pages` / `site_crawls` | 域名唯一；多页爬取同源、限深限量、遵守 robots，后台任务 + 唯一活跃索引防并发；概览给聚合分与问题页面数 |
+| 改写与发布 | `/rewrites`、`/rewrites/{id}`、`/export`、`/publish` | `rewrites` / `rewrite_publications` | 九种方法可选；返回 diff、逐规则 Δ 与复评分；有 Key 走 LLM 生成（`engine=llm`），无 Key / 超时 / 上游失败 / 输出越界一律回落抽取式（`engine=extraction`）；发布支持 webhook 与文件导出，逐次落发布记录 |
+| 索引提交 | `/indexing/submit`、`/indexing/submissions` | `indexing_submissions` | IndexNow / 百度 / Google 三种引擎；逐条结果与错误；未配置凭据返回 `INDEXING_ENGINE_NOT_CONFIGURED`，不产生提交记录 |
+| 竞品对比 | `/measurement/question-sets/{id}/competitors` | 复用 `question_sets` / `measurement_*` | 目标与竞品在同一问题上的提及、引用、排名对比，取自已有快照，不额外调用平台 |
+| 密钥轮换 | `/admin/url-seal/rotate` | `url_seal_rotations` | 新旧密钥指纹、影响/失败/跳过条数、逐条错误；不存密钥与明文；唯一活跃索引保证同一时刻只有一次轮换 |
+
+端点、字段与错误码以 `contracts/openapi.yaml` 1.5.1 为准（43 个路径 / 153 个 schema）。
+
+---
+
+## 2. 方法论映射：README → 模块
+
+所有实现口径都从这里来，禁止另起一套评分体系。
+
+| README 位置 | 方法 / 规则 | 落地模块 | 本阶段 |
+|---|---|---|---|
+| §1 | Visibility / PWC（位置加权词数） | `app/geo/pwc.py`（答案引用抽取与位置加权） | 已实现（指标） |
+| §2 | 9 种方法及增益（Cite/Quotation/Statistics…） | `app/geo/methods.py` 覆盖度诊断 + `app/geo/rules.py` 建议文案 | 已实现 |
+| §3 | AutoGEO 六步 Pipeline | `app/geo/optimize.py` 规则式改写管线 + `app/rewrites`（LLM 生成与回落） | 已实现 |
+| §4 Layer 1 | robots.txt / llms.txt / JSON-LD | 抓取 robots 检查；JSON-LD 诊断；`app/indexing` 生成、校验与索引提交 | 已实现 |
+| §4 Layer 2 | 内容评分维度、DAF、FAQ、结构化 Prompt | `crawler/parser.py` + `geo/features.py` + `geo/rules.py` | 已实现 |
+| §4 Layer 3 | 静态预生成 + Cache | 后续交付层 | 未做 |
+| §5.2 | `ContentFeatures` 15+ 维度特征 | `app/geo/features.py` | 已实现 |
+| §5.3 | `calcContentScore`：基准 40 + 加分，上限 100 | `app/geo/rules.py`（逐条 1:1） | 已实现 |
+| §5.4 | AI 四维评分（权威/结构/语义/引用） | `app/platforms/openai_compatible.py` 等适配器 Prompt | 已实现（可选） |
+| §5.5 | `Final = Prog×40% + AI×60%`，等级 S-D | `combine_scores` + `grade_for` | 已实现 |
+| §5.6 | 热点→品牌→生成→质检→发布 | `app/geo/optimize.py` + `app/rewrites` + `eval/` 评测集 | 已实现（LLM 可选） |
+| §5.7 | 竞品可见度、指数衰减 | `app/measurement/competitors.py`（竞品对比）；指数衰减未做 | 部分 |
+| §6 | 开源工具能力对照 | 不引入其代码，仅作能力清单参考 | — |
+
+**评分口径的硬约束**：`programmatic_score` 完全按 §5.3 计算；JSON-LD、canonical、H1 数量、alt 覆盖率等只作为诊断问题（不加减分），避免出现第二套总分。
+
+---
+
+## 3. 系统分层
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ 展示层  React 19 + Vite + TypeScript（packages/frontend）     │
+│  URL 输入 / 进度轮询 / 评分卡 / 规则明细 / 问题清单 / 历史     │
+└───────────────────────────┬─────────────────────────────────┘
+                            │ HTTP JSON（contracts/openapi.yaml v1）
+┌───────────────────────────▼─────────────────────────────────┐
+│ 接入层  FastAPI（app/api）                                   │
+│  CORS / 统一错误信封 / 参数校验 / 健康检查 / 能力发现          │
+└───────────────────────────┬─────────────────────────────────┘
+                            │ 创建任务、读取结果（SQLAlchemy）
+┌───────────────────────────▼─────────────────────────────────┐
+│ 编排层  app/core + app/worker                                │
+│  AuditPipeline：抓取→解析→评分→落库；DB 队列抢占；失败重排     │
+└───────────────┬──────────────────────────┬──────────────────┘
+                │                          │
+┌───────────────▼──────────────┐  ┌────────▼──────────────────┐
+│ 能力层（可替换）              │  │ 平台适配层（可插拔）        │
+│ crawler：取页/robots/限速     │  │ local（默认，无外部请求）   │
+│ parser：HTML→PageContent      │  │ perplexity/doubao/kimi/    │
+│ geo：特征→规则→评分/方法诊断  │  │ openai_compatible（可选）   │
+│ indexing：收录文件生成/校验   │  │ 失败自动降级 local           │
+└───────────────┬──────────────┘  └────────┬──────────────────┘
+                │                          │
+┌───────────────▼──────────────────────────▼──────────────────┐
+│ 基础设施  PostgreSQL 16（生产）/ SQLite（本地）、httpx、日志   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+层间规则：
+
+- 展示层只依赖 HTTP 契约，不感知数据库与抓取细节；
+- 接入层只做校验、序列化、错误映射，不写业务分支；
+- 编排层是唯一允许同时接触「抓取 + 评分 + 数据库」的地方；
+- `geo` 是纯函数包：不访问网络、不访问数据库、不读环境变量，方便算法同学单测；
+- `platforms` 只实现聊天/评分能力，不允许直接改数据库或抓取；配置来自 `GEO_PLATFORM` 与对应 Key/Model 环境变量。
+
+---
+
+## 4. 技术选型与理由
+
+| 维度 | 选择 | 理由 | 否决的备选 |
+|---|---|---|---|
+| 后端语言/框架 | Python 3.11+ / FastAPI | 后续 LLM、文本分析、统计生态最完整；Pydantic 天然产出契约模型；异步适合抓取 | Go（README 示例语言）：算法/LLM 生态弱，迭代慢；Node：文本与数据处理不如 Python |
+| 数据库 | PostgreSQL 16；本地 SQLite | 生产可靠、JSON 字段友好；SQLite 让本地零依赖启动 | MySQL（JSON 与索引不如 PG）；MongoDB（结构化查询与事务弱） |
+| ORM | SQLAlchemy 2.0（同步） | 成熟、可移植 SQLite/PG；骨架阶段避免 async ORM 复杂度 | 原生 SQL（可维护性差）；Prisma（Python 生态弱） |
+| 异步任务 | 数据库队列 + 独立 Worker 进程 | 少一个 Redis/Celery 组件，少一个故障点；当前量级足够，状态可查 | Celery/RQ：引入 Redis，运维成本高；FastAPI BackgroundTasks：进程重启丢任务 |
+| HTTP 抓取 | httpx（异步）+ BeautifulSoup | 超时/重试/流式读取可控；html.parser 无需编译扩展 | Scrapy：框架重、与单页诊断不匹配；requests：同步阻塞 |
+| robots 解析 | protego | 正确实现 RFC 9309 最长匹配；Python 标准库 `robotparser` 对 `Allow: /` + `Disallow: /blocked` 会误判为允许 | 标准库（有正确性缺陷）；自研（易错） |
+| 前端 | React 19 + Vite + TypeScript，原生 CSS | 启动快、类型可手写镜像契约、无 UI 框架锁定 | Next.js：本阶段无 SSR 需求；Vue：团队无存量优势 |
+| 容器 | Docker Compose | 一条命令起全栈，贴合交付要求 | K8s：当前阶段过重 |
+| CI | GitHub Actions | 与仓库托管一致，零额外成本 | 自建 Jenkins：无必要 |
+| 付费 SaaS | 无 | 硬性约束；AI 为可选增强，不是必要组件 | — |
+
+---
+
+## 5. 单仓多包结构与边界
+
+```
+AIGEO/
+├── README.md                     # 方法论来源，禁止修改
+├── ARCHITECTURE.md               # 本文档（架构师）
+├── contracts/openapi.yaml        # 冻结的 v1 接口契约（架构师）
+├── docker-compose.yml            # 一键起全栈（架构师）
+├── Makefile / .env.example       # 本地命令与配置模板
+├── scripts/dev.sh                # 本地三进程启动
+├── scripts/validate_contract.py  # 契约校验（CI 共用）
+├── .github/workflows/ci.yml      # 后端 / 前端 / 契约 / E2E 四 job
+├── e2e/                          # Playwright 端到端（测试同学）
+│   ├── support/stack.mjs         # 一条命令起临时 SQLite + API + Worker + Vite + 样本站
+│   ├── fixtures/site/            # 静态样本站（robots/sitemap/llms.txt/页面）
+│   └── tests/                    # 九个 spec：控制台/批量/趋势/收录/调度/告警/测量/响应式/待接入
+├── packages/backend/             # 后端包（后端同学）
+│   ├── app/api/                  # HTTP 路由、错误映射、健康检查
+│   ├── app/schemas/              # Pydantic 契约模型
+│   ├── app/core/                 # 用例编排：pipeline / queue / 序列化 / URL
+│   ├── app/crawler/              # 抓取、robots、限速、解析
+│   ├── app/geo/                  # 算法包：text / features / rules / methods / pwc / optimize（算法同学）
+│   ├── app/platforms/            # 多平台适配器与评分降级（算法/后端共管）
+│   ├── app/indexing/             # 收录文件生成/校验、JSON-LD、索引提交引擎
+│   ├── app/sites/                # 站点模型、站点级多页爬取与聚合
+│   ├── app/rewrites/             # 改写生成（抽取式/LLM 回落）、导出与发布
+│   ├── app/admin/                # URL 密封密钥轮换
+│   ├── app/worker/               # 队列消费进程
+│   ├── app/db/ + alembic/        # 模型与迁移
+│   ├── eval/                     # 21 条改写评测集与报告
+│   └── tests/                    # 单测 + 集成 + 契约一致性（测试同学）
+├── packages/frontend/            # 前端包（前端同学）
+│   ├── src/api/ / types.ts       # 契约客户端与类型
+│   ├── src/pages/                # 控制台/报告/趋势/收录/批量
+│   ├── src/components/           # 展示组件
+│   └── src/App.tsx / styles.css  # 页面编排与样式
+└── infra（当前仅有 nginx 配置于 frontend）
+```
+
+命名规范：
+
+- Python 文件/变量 `snake_case`，类 `PascalCase`；TypeScript 组件 `PascalCase`，其余 `camelCase`；
+- **HTTP JSON 与数据库字段统一 `snake_case`**，前端类型保持同名字段，避免映射层；
+- 表名复数（`audits`、`audit_events`、`worker_heartbeats`、`batch_jobs`）；
+- 错误码大写下划线（`ROBOTS_DISALLOWED`），规则 ID 小写下划线（`word_count`）；
+- 时间一律 UTC，序列化为 RFC 3339。
+
+所有权：
+
+| 包/目录 | 负责人 | 变更约束 |
+|---|---|---|
+| `contracts/`、`ARCHITECTURE.md`、compose、CI | 架构师 | 破坏性变更需评审并升版本 |
+| `app/api`、`core`、`crawler`、`db`、`worker`、`indexing`、`sites`、`rewrites`、`admin` | 后端 | 不得改契约字段语义 |
+| `app/geo`、`app/platforms` | 算法 | 纯函数/适配器；输出必须满足 `ScoringInfo` 契约 |
+| `packages/frontend` | 前端 | 只消费契约，不改后端 |
+| `tests/`、`e2e/` | 测试 | 以契约与 README 规则为断言依据 |
+
+---
+
+## 6. 数据流
+
+### 6.1 已实现：单 URL 诊断垂直链路
+
+```
+用户               前端                 API                     Worker                 外部站点
+ │  输入 URL         │                    │                       │                       │
+ ├──────────────────▶│ POST /audits       │                       │                       │
+ │                   ├───────────────────▶│ 校验 URL、写入 audits  │                       │
+ │                   │◀── 202 queued ─────┤ (stage=queued)        │                       │
+ │                   │                    │                       │                       │
+ │                   │ GET /audits/{id}   │                       │ 轮询 claim_next       │
+ │                   │  (每 1s 轮询)       │◀──────────────────────┤ status: queued→running│
+ │                   │                    │                       ├── robots.txt ────────▶│
+ │                   │                    │                       │◀── allow/deny ────────┤
+ │                   │                    │                       ├── GET 页面 ──────────▶│
+ │                   │                    │                       │◀── HTML ──────────────┤
+ │                   │                    │                       │ parse → features      │
+ │                   │                    │                       │ rules → score/issues  │
+ │                   │                    │                       │ AI(可选) → 融合        │
+ │                   │                    │◀── 保存 result JSON ───┤ status=succeeded      │
+ │                   │◀── 200 完整结果 ────┤                       │                       │
+ │◀── 渲染报告 ───────┤                    │                       │                       │
+```
+
+阶段与计时：`crawl`（含 robots 与重试）→ `parse` → `score`（含 AI 调用）→ `done`；`timings_ms` 分别记录抓取、解析、评分、总耗时。
+
+### 6.2 已实现：多平台诊断与优化闭环（v1.7）
+
+```
+问题集 ──▶ 平台适配器并行提问（ChatGPT / Perplexity / Gemini / 豆包…）
+              │  返回答案 + 引用列表
+              ▼
+        引用抽取与 PWC 计算（README §1）──▶ visibility 快照入库
+              │
+              ▼
+        诊断报告（本站 vs 竞品）──▶ 优化建议（9 种方法）──▶ 改写草稿
+              │                                            │
+              ▼                                            ▼
+        收录检查（robots/sitemap/llms.txt/JSON-LD）      人工审核 ──▶ 发布
+              │
+              ▼
+        排名监测与趋势告警（问题集 × 平台 × 时间）
+```
+
+关键设计：平台适配器与 AI 评分适配器共用「可插拔 + 无 Key 降级」原则；每个平台实现 `search(question)`，失败不影响其他平台。
+上图中的诊断、引用抽取与 PWC、竞品对比、优化建议、改写草稿、人工审核、发布、收录检查、排名监测与告警均已落地；
+站点级多页爬取（`/sites/{id}/crawl`）负责把单页诊断扩展为整站清单，索引提交（`/indexing/submit`）负责把收录文件推给搜索引擎。
+
+---
+
+## 7. 接口契约（v1，冻结）
+
+### 7.1 契约位置与版本策略
+
+- 唯一权威文件：`contracts/openapi.yaml`（OpenAPI 3.1，当前 `1.5.1`，43 个路径 / 153 个 schema）；
+- 运行时模型：`app/schemas/audit.py`（Pydantic）；
+- 一致性由 `tests/test_contract.py` 自动校验：**字段名集合不一致即 CI 失败**；
+- 只允许向后兼容变更（新增可选字段）；删字段、改语义、改类型必须升级 `/api/v2`；
+- 错误信封、状态机、错误码属于契约的一部分，不得私自扩展。
+
+### 7.2 端点
+
+| 方法 | 路径 | 作用 | 成功状态 |
+|---|---|---|---|
+| GET | `/api/v1/health/live` | 存活探针，不查库 | 200 |
+| GET | `/api/v1/health` | 就绪探针：数据库 + Worker 心跳 | 200 / 503 |
+| GET | `/api/v1/meta/capabilities` | 版本、规则版本、AI 模式、抓取参数 | 200 |
+| POST | `/api/v1/audits` | 创建诊断任务（异步） | 202 + `Location` |
+| GET | `/api/v1/audits` | 最近任务列表（`limit` 1-100） | 200 |
+| GET | `/api/v1/audits/{auditId}` | 任务详情与结果 | 200 / 404 |
+| POST | `/api/v1/audits/{auditId}/retry` | 重新入队失败任务 | 202 / 409 |
+| POST | `/api/v1/batches` | 创建批量诊断（逐条校验 URL，合法条目去重入队，非法条目返回原因） | 202 + `Location`；全部非法 422 |
+| GET | `/api/v1/batches/{batchId}` | 批量进度与成员任务 | 200 / 404 |
+| GET | `/api/v1/metrics/queue` | 队列与 Worker 指标 | 200 |
+| POST | `/api/v1/indexing/generate` | 生成三类收录文件内容 | 200 |
+| POST | `/api/v1/indexing/validate` | 校验站点收录文件可访问性与格式 | 200 |
+| POST | `/api/v1/indexing/json-ld` | 抓取页面生成 JSON-LD 片段 | 200 |
+| POST | `/api/v1/indexing/sitemap` | 同源抓取生成 sitemap.xml | 200 |
+| POST | `/api/v1/indexing/recheck` | 立即复检并落一条历史 | 200 |
+| GET | `/api/v1/indexing/checks` | 收录复检历史（按站点过滤） | 200 |
+| GET | `/api/v1/indexing/checks/{checkId}` | 复检详情 | 200 / 404 |
+| POST | `/api/v1/schedules` | 创建定时任务（收录复检 / 问题集监测） | 201 |
+| GET | `/api/v1/schedules` | 定时任务列表 | 200 |
+| GET | `/api/v1/schedules/{id}` | 定时任务详情 | 200 / 404 |
+| PATCH | `/api/v1/schedules/{id}` | 调整周期、开关或参数 | 200 / 404 |
+| DELETE | `/api/v1/schedules/{id}` | 删除任务与执行历史 | 204 / 404 |
+| POST | `/api/v1/schedules/{id}/run` | 立即执行一次 | 200 / 404 |
+| GET | `/api/v1/schedules/{id}/runs` | 执行历史 | 200 / 404 |
+| GET | `/api/v1/alerts` | 告警列表（未读/类型过滤） | 200 |
+| POST | `/api/v1/alerts/{id}/read` | 单条告警已读 | 200 / 404 |
+| POST | `/api/v1/alerts/read-all` | 全部告警已读 | 200 |
+| GET | `/api/v1/measurement/platforms` | 测量平台可用性（无 Key 时 configured=false） | 200 |
+| POST | `/api/v1/measurement/question-sets` | 创建问题集 | 201 |
+| GET | `/api/v1/measurement/question-sets` | 问题集列表 | 200 |
+| GET | `/api/v1/measurement/question-sets/{id}` | 问题集详情 | 200 / 404 |
+| POST | `/api/v1/measurement/question-sets/{id}/runs` | 真实调用平台测量（无 Key 409） | 202 + `Location` |
+| POST | `/api/v1/measurement/question-sets/{id}/manual-answers` | 人工粘贴回答并分析 | 201 |
+| GET | `/api/v1/measurement/question-sets/{id}/report` | 问题集 × 平台 × 时间矩阵与对比 | 200 |
+| GET | `/api/v1/measurement/snapshots/{id}` | 快照详情与运行指标 | 200 / 404 |
+| GET | `/api/v1/measurement/answers` | 回答原文与引用查询 | 200 |
+| GET | `/api/v1/measurement/question-sets/{id}/competitors` | 目标与竞品的提及/引用/排名对比（1.5.0） | 200 / 404 |
+| POST | `/api/v1/sites` | 创建站点（1.5.0） | 201 / 409 |
+| GET | `/api/v1/sites` | 站点列表（1.5.0） | 200 |
+| GET | `/api/v1/sites/{id}` | 站点详情与页面清单（1.5.0） | 200 / 404 |
+| PATCH | `/api/v1/sites/{id}` | 更新站点（1.5.0） | 200 / 404 / 409 |
+| DELETE | `/api/v1/sites/{id}` | 删除站点并级联页面/爬取记录（1.5.1） | 204 / 404 / 409 |
+| POST | `/api/v1/sites/{id}/crawl` | 站点级多页爬取（1.5.0，异步） | 202 / 409 |
+| GET | `/api/v1/sites/{id}/overview` | 站点聚合分与问题页面数（1.5.0） | 200 / 404 |
+| POST | `/api/v1/rewrites` | 生成改写：diff、逐规则 Δ、复评分（1.5.0） | 201 / 404 / 422 |
+| GET | `/api/v1/rewrites` | 改写列表（1.5.0） | 200 |
+| GET | `/api/v1/rewrites/{id}` | 改写详情（1.5.0） | 200 / 404 |
+| PATCH | `/api/v1/rewrites/{id}` | 采纳或拒绝（1.5.0） | 200 / 404 / 409 |
+| GET | `/api/v1/rewrites/{id}/export` | 导出 markdown/html/patch（1.5.0） | 200 / 404 / 422 |
+| POST | `/api/v1/rewrites/{id}/publish` | webhook 或文件导出发布（1.5.0） | 200 / 404 / 409 / 422 |
+| POST | `/api/v1/indexing/submit` | 索引提交，逐条结果（1.5.0） | 200 / 409 |
+| GET | `/api/v1/indexing/submissions` | 索引提交历史（1.5.0） | 200 |
+| POST | `/api/v1/admin/url-seal/rotate` | URL 密封密钥轮换（1.5.0） | 200 / 409 / 422 |
+
+### 7.3 错误信封与错误码
+
+```json
+{"error": {"code": "ROBOTS_DISALLOWED", "message": "robots.txt 禁止抓取该地址"}}
+```
+
+| 错误码 | 触发条件 | 可重试 |
+|---|---|---|
+| `INVALID_URL` | 协议/域名/端口/长度不合法 | 否 |
+| `BLOCKED_ADDRESS` | 解析到内网、回环、保留地址（SSRF 防护） | 否 |
+| `ROBOTS_DISALLOWED` | robots.txt 禁止或 401/403 | 否 |
+| `DNS_ERROR` | 域名解析失败 | 是 |
+| `FETCH_TIMEOUT` | 连接/读取超时 | 是 |
+| `FETCH_ERROR` | 其他网络错误 | 是 |
+| `FETCH_HTTP_ERROR` | 429 或 5xx（4xx 直接终止） | 429/5xx 是 |
+| `UNSUPPORTED_CONTENT_TYPE` | 非 HTML 页面 | 否 |
+| `RESPONSE_TOO_LARGE` | 超过 2 MB | 否 |
+| `TOO_MANY_REDIRECTS` | 超过 5 次跳转 | 否 |
+| `PARSE_FAILED` | HTML 解析异常 | 否 |
+| `INTERNAL_ERROR` | 未预期异常（日志保留堆栈，响应不泄露） | 否 |
+| `WORKER_LOST` | Worker 崩溃且重试耗尽 | 否 |
+| `VALIDATION_ERROR` / `AUDIT_NOT_FOUND` | 请求校验失败 / 任务不存在 | 否 |
+| `SITE_NOT_FOUND` / `SITE_DOMAIN_CONFLICT` | 站点不存在 / 域名与其他站点冲突 | 否 |
+| `CRAWL_ALREADY_RUNNING` | 站点已有 queued/running 的爬取任务 | 否 |
+| `REWRITE_NOT_FOUND` / `REWRITE_SOURCE_REQUIRED` | 改写不存在 / 来源参数不完整 | 否 |
+| `REWRITE_NOT_REVIEWABLE` | 已发布的改写不可变更评审结论或再次发布 | 否 |
+| `PUBLISH_TARGET_REQUIRED` | webhook 缺 URL 或文件导出缺路径 | 否 |
+| `INDEXING_ENGINE_NOT_CONFIGURED` | 索引引擎缺凭据，未产生提交记录 | 否 |
+| `URL_SEAL_KEY_INVALID` / `URL_SEAL_ROTATE_IN_PROGRESS` | 新密钥非法 / 已有轮换在执行 | 否 |
+
+### 7.4 关键字段语义（前端与算法必须对齐）
+
+- `status`：`queued | running | succeeded | failed`；
+- `stage`：`queued | crawl | parse | score | done`，前端据此渲染进度；
+- `score` / `final_score`：最终分（0-100）。无 AI 时等于程序化分；
+- `programmatic_score`：README §5.3 分数（当前规则上限 87）；
+- `ai_score`：AI 语义分，未启用为 `null`；
+- `weights.programmatic` / `weights.ai`：降级时为 `1.0 / 0.0`，启用 AI 时为 `0.4 / 0.6`；
+- `ai.mode`：`local_heuristic | external`；调用失败时回退 `local_heuristic` 且 `ai.degraded=true`；
+- `scoring.breakdown`：逐条规则得分，`earned_points` 之和等于 `programmatic_score`；
+- `scoring.issues`：问题清单，`points_lost` 为 0 的结构性问题只提示不扣分；
+- `scoring.scoring_version`：算法版本（方法诊断/PWC/改写），当前 `1.1.0`；
+- `scoring.methods`：README §2 九种方法的覆盖度、风险标记与证据，属于诊断指标，不进入最终分；
+- `result` 仅在 `succeeded` 时非空；失败时通过 `error.code/message` 展示；
+- `batches` 创建响应中的 `rejected`：逐条列出未入队 URL、错误码与原因；合法条目仍按 202 入队，全部非法时返回 422。
+
+### 7.5 三人并行开发约定
+
+- **后端**：只实现契约，不自行新增字段；新增字段先改 `openapi.yaml` + Pydantic 模型 + 前端 `types.ts`，三处同一 PR；
+- **前端**：以 `contracts/openapi.yaml` 与 `src/types.ts` 为准，不依赖后端实现细节；所有状态（排队/执行/失败/降级）都要有 UI；
+- **算法**：只改 `app/geo` 与 `app/platforms`，输出必须能被 `ScoringInfo` 校验；规则 ID 与 `method_ref` 保持稳定，便于趋势对比；
+- **联调**：后端提供 `GET /api/v1/audits/{id}` 即可独立开发；前端可在无后端时用类型定义做静态页面。
+
+---
+
+## 8. 数据模型
+
+### 8.1 表结构（v1）
+
+**audits**：一次 URL 诊断。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | uuid | 主键 |
+| `url` / `normalized_url` | text | 原始地址 / 规范化地址（均为脱敏值） |
+| `fetch_url_sealed` | text | 可执行地址密文（Fernet），仅 Worker 解密抓取，不对外暴露 |
+| `status` / `stage` | varchar | 状态机；`stage` 用于进度展示 |
+| `score` / `grade` | int / varchar | 冗余字段，列表页免解析 JSON |
+| `ai_mode` / `rules_version` | varchar | 运行模式与规则版本，便于回溯 |
+| `result` | JSON | 完整 `AuditResult`（契约结构） |
+| `error_code` / `error_message` | varchar / text | 失败原因 |
+| `attempts` / `retry_count` / `next_attempt_at` | int / timestamp | 重试控制 |
+| `locked_by` / `locked_at` / `lease_expires_at` | varchar / timestamp | 抢占、租约与崩溃接管 |
+| `batch_id` | uuid | 所属批量任务，可空（单任务为 NULL） |
+| `created_at` / `started_at` / `finished_at` / `updated_at` | timestamp | 时间线 |
+
+索引：`(status, next_attempt_at)` 供队列扫描；`created_at` 供列表；`normalized_url` 供同站点聚合；`batch_id` 供批量进度统计。
+
+**batch_jobs**：批量诊断批次（`id`、`max_concurrency`、`created_at`、`updated_at`），成员任务通过 `audits.batch_id` 关联。
+
+**measurement 五表**（迁移 `20261214_0003`）：
+
+- `question_sets`：问题集与目标品牌/域名/别名/竞品；
+- `measurement_questions`：问题文本与顺序（同问题集内去重）；
+- `measurement_snapshots`：一次测量（平台列表、来源 platform/manual、状态与时间）；
+- `measurement_runs`：快照 × 平台运行状态、模型、聚合指标与错误；
+- `measurement_answers`：回答原文、引用、PWC/提及/排名等分析结果。
+
+**收录与调度表**（迁移 `20261215_0004` / `0005`）：
+
+- `indexing_checks`：每次收录复检的文件/页面快照、状态与来源（manual/scheduled）；
+- `scheduled_tasks`：`kind`（indexing_recheck / measurement_monitor）、`target` JSON（脱敏展示值）、`target_sealed`（可执行地址 Fernet 密文，不对外暴露）、`needs_rebuild`（历史明文任务无法还原时禁用并标记重建）、周期、下次执行与租约；
+- `scheduled_task_runs`：每次执行的状态、快照/复检 ID、明细与错误；
+- `alerts`：变化告警（类型、级别、实体、结构化变化与已读时间）；
+- `sites`：站点（名称、域名唯一、标签 JSON、默认目标问题集）；
+- `site_pages`：页面清单（`site_id` + `normalized_url` 唯一、标题、状态、最近评分/等级/抓取时间）；
+- `site_crawls`：站点级多页爬取任务（深度/数量上限、发现/抓取/跳过计数、错误、起止时间）；
+- `rewrites`：改写结果（来源类型与 ID、状态、九种方法、原文/改写文/diff、逐规则 Δ、复评分、评审与发布时间、`engine`/`llm_model`/`llm_elapsed_ms` 生成观测、`publish_claimed_at` 发布条件更新占位）；
+- `rewrite_publications`：每次发布尝试（webhook/文件导出、目标、HTTP 状态、产物路径、错误）；
+- `indexing_submissions`：索引提交（引擎、站点、状态、总数/成功/失败/跳过、逐条结果 JSON）；
+- `url_seal_rotations`：密钥轮换审计（新旧密钥指纹、影响/失败/跳过条数、逐条错误；不存密钥与明文）；
+- `health_probes`：健康检查写探针。
+
+建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
+`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal → 0007_redact_history → 0008_platform_complete → 0009_backend_complete`；
+`init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行（幂等）。
+0009 仅做增量：`rewrites` 增加 `engine` / `llm_model` / `llm_elapsed_ms` / `publish_claimed_at`，
+`url_seal_rotations` 增加部分唯一索引 `uq_url_seal_rotations_active`（`status='running'` 至多一条），
+由数据库挡住多进程并发轮换；`site_crawls` 的 `uq_site_crawls_active` 同理约束同一站点只允许一个活跃爬取。
+
+**audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
+
+**worker_heartbeats**：`worker_id` 主键、`status`、`last_seen_at`，健康检查据此判断 Worker 是否在线。
+
+### 8.2 状态机
+
+```
+queued ──claim──▶ running ──成功──▶ succeeded
+   ▲                 │
+   │                 ├─ 可重试错误 & attempts < max ──▶ queued（next_attempt_at 退避）
+   │                 └─ 不可重试 / 重试耗尽 ──────────▶ failed
+   └──────── recover_stale_jobs（租约过期：Worker 崩溃且不再续租）────────┘
+```
+
+约束：`attempts` 在每次抢占时 +1；`started_at` 只在首次执行时写入；`finished_at` 只在终态写入；`lease_expires_at` 由存活的 Worker 周期续期，执行时间超过阈值不会被误回收。
+
+### 8.3 为什么结果用 JSON
+
+- 契约 `AuditResult` 层级较深，骨架阶段拆表会过早固化；
+- 后续做趋势分析时，再把 `scoring`、`page` 的关键指标投影到 `audit_metrics` 宽表；
+- 当前不保存正文原文，只保存特征与命中词，降低隐私与存储风险。
+
+---
+
+## 9. 评分体系落地（与 README 严格对齐）
+
+### 9.1 程序化评分 = README §5.3
+
+基准分 40，逐项加分，最终 `min(100, sum)`：
+
+| 规则 ID | 维度 | 条件 | 加分 | 上限 |
+|---|---|---|---|---|
+| `base` | 内容充实度 | 固定基准 | 40 | 40 |
+| `word_count` | 内容充实度 | ≥1500 / ≥800 / ≥500 / ≥300 字 | +20 / +15 / +10 / +5 | 20 |
+| `headings` | 结构化 | 标题总数 ≥5 / ≥3 | +5 / +3 | 5 |
+| `lists` | 结构化 | 列表项 ≥3 / ≥1 | +4 / +2 | 4 |
+| `daf` | 权威性 | 首段 20-300 字 | +5 | 5 |
+| `statistics` | 数据密度 | 命中统计数据信号 | +5 | 5 |
+| `citation` | 权威性 | 命中来源/引用标注 | +3 | 3 |
+| `faq` | 结构化 | 命中 FAQ 信号 | +3 | 3 |
+| `external_links` | 权威性 | 外部链接 ≥2 / ≥1 | +2 / +1 | 2 |
+
+- **当前规则上限 87 分**：README 只规定 `score > 100` 时截断，并未要求可打满；照抄加分表比人为凑到 100 更重要。
+- 等级映射严格按 §5.5：`≥85 S`、`70-84 A`、`55-69 B`、`40-54 C`、`<40 D`。
+- 字数为「中文字符数 + 英文单词数」；句长按中英文句末标点分句后折算字数；DAF 取首个不少于 20 字的有效段落。
+- 不参与评分的诊断项：JSON-LD、canonical、H1 数量、meta description、图片 alt、长段落占比。这些进 `issues`，`points_lost=0`。
+
+### 9.2 混合评分与降级
+
+```
+有 AI 评分：Final = round(Programmatic × 0.4 + AI × 0.6)
+无 AI 评分：Final = Programmatic（权重 1.0 / 0.0）
+```
+
+- AI 评分维度按 §5.4：权威性、数据结构化、语义完整性、引用可行性（各 0-25）；
+- 未配置 Key、配置不完整、调用失败、返回格式非法，任一情况都降级本地规则，并在 `ai.degraded/reason` 明示；
+- 降级不影响任务成功，保证「无 Key 全链路可跑」。
+
+### 9.3 问题与建议
+
+每条未达标规则生成一条 `IssueItem`：`severity` 由失分决定（≥15 高、≥8 中、≥3 低），`suggestion` 与 `method_ref` 指向 README 的具体方法（如 Cite Sources、Statistics Addition、DAF 首段）。前端按严重度聚合展示。
+
+---
+
+## 10. 抓取策略
+
+| 项目 | 当前实现 |
+|---|---|
+| User-Agent | `AIGEOBot/0.1 (+仓库地址; audit-bot)`，可用环境变量覆盖 |
+| robots | `protego` 解析；2xx 按规则；401/403 禁止；其他 4xx 视为允许；5xx/超时默认禁止（可配置放行）；缓存规则集 10 分钟，每次请求按完整 URL 判定；读取 `Crawl-delay` 并与全局限速取较大值 |
+| 限速 | 进程内按 host 串行，最小间隔默认 1s；单 Worker 部署下有效 |
+| 超时 | 默认 15s（robots 最多 5s），连接超时 5s |
+| 重试 | 抓取层：429/5xx/超时/网络错误，指数退避 + 抖动，默认最多 2 次；任务层：可重试错误重新入队，默认最多 3 次尝试 |
+| SSRF | 每一跳都做 DNS 解析并校验 `is_global`；默认禁止内网/回环/保留地址 |
+| 重定向 | 手动跟随，最多 5 次；每跳重新校验地址与 robots |
+| 大小/类型 | 上限 2 MB；仅接受 `text/html`、`application/xhtml+xml` |
+| 失败隔离 | 抓取失败只影响当前任务，不阻塞队列；错误码结构化返回 |
+
+当前限制（后续阶段解决）：不执行 JS（SPA 可能拿不到正文）、单页诊断、无代理池、进程内限速不适用于多 Worker、暂未消费 `Retry-After`。
+
+---
+
+## 11. 失败与降级策略
+
+| 场景 | 行为 | 用户可见 |
+|---|---|---|
+| robots 禁止 | 不抓取，任务失败 | `ROBOTS_DISALLOWED` + 原因 |
+| 超时 / 5xx / 429 / DNS | 抓取层重试；仍失败则任务退避重排 | 任务回到排队，`attempts` 增加 |
+| 4xx / 非 HTML / 超大响应 | 立即失败，不重试 | 对应错误码 |
+| AI 未配置 | 直接使用本地规则 | `ai.mode=local_heuristic`，权重 1.0/0.0 |
+| AI 调用失败 | 捕获异常，降级本地规则 | `ai.degraded=true` + `reason` |
+| Worker 崩溃 | 维护协程每 30s 扫描，超过 300s 的 running 任务重新入队；重试耗尽标记 `WORKER_LOST` | 任务自动恢复或明确失败 |
+| 数据库不可用 | 启动不阻塞；`/health` 返回 503 | 健康状态 `degraded`、`database.status=error` |
+| Worker 离线 | `/health` 返回 200 但 `degraded` | 前端徽标与健康检查可见 |
+| 前端轮询失败 | 保留上一次结果，展示错误条，可重试 | 不丢历史结果 |
+| 页面无正文（纯 JS） | 任务成功但低分，并给出 JSON-LD/正文问题 | 低分 + 建议 |
+
+原则：**AI 与外部平台永远不是单点故障；抓取失败可恢复；任何异常都不能让队列卡死。**
+
+---
+
+## 12. 安全与配置
+
+- 无硬编码密钥：平台 Key 仅从环境变量注入（`GEO_<PLATFORM>_API_KEY`）；`.env` 被 `.gitignore` 忽略；`.env.example` 只有空值。
+- SSRF 防护：URL 校验 + DNS 结果校验 + 每跳重定向复检；仅本地调试可显式放开内网。
+- 错误响应不暴露堆栈；服务端日志记录完整异常。
+- CORS 白名单来自 `CORS_ORIGINS`；Docker 部署由 nginx 同源代理。
+- 不持久化正文，只存特征、命中词与结构化诊断结果。
+- 已实现可选鉴权与入站限流：`AUTH_ENABLED=true` 时校验 `API_TOKEN`（支持逗号分隔轮换），滑动窗口限流默认开启；健康探针不计数。
+- 统一脱敏：上游 4xx/5xx 响应、API 错误信封、数据库 `error_message`、日志与 httpx URL 查询参数共用 `app/core/redaction.py`，敏感值统一替换为 `[REDACTED]`；覆盖 `sig` / `sign` / `x-signature` / `api_sig` 等变体与大小写、百分号编码形式，并覆盖 fragment（`#token=`）、分号分隔参数与 `%3B` 编码分隔符；替换只吃值本身，遇到中文标点、引号、空格、`&` 即停止，不吞后续文案。排除 `design` / `assign` 等正常词，无敏感参数时 URL 原样返回。
+- URL 凭据不落库：诊断任务（`audits.url` / `normalized_url` / `result.url` / `result.final_url` / 重定向链）、收录复检、定时任务 `target`、告警标题/实体/数据在写入与返回前统一剔除敏感查询参数。原始 URL 用 `GEO_URL_SEAL_KEY`（Fernet/AES-GCM）加密后单独存 `audits.fetch_url_sealed`；定时任务的 `site_url` / `key_pages` 同样加密存 `scheduled_tasks.target_sealed`，展示仍用 `target` 脱敏值。Worker 解密后抓取，密文列不进契约响应；解密失败按不可执行失败处理（`URL_SEAL_DECRYPT_FAILED`），不回退到脱敏地址；未配置密钥时拒绝带签名参数的诊断与定时任务（`URL_SEAL_KEY_REQUIRED`）。历史数据由迁移 `0007_redact_history` 一次性清洗，无法还原可执行地址的定时任务置 `needs_rebuild=true` 并禁用，避免继续执行必然 403 的任务。
+- 平台测量单次调用有总时限（含重试与退避，`GEO_MEASUREMENT_CALL_DEADLINE_SECONDS`），超时返回 `PLATFORM_TIMEOUT` 且不继续重试。
+- 密钥轮换：`POST /admin/url-seal/rotate` 只接收新旧密钥并重加密 `audits.fetch_url_sealed` 与 `scheduled_tasks.target_sealed`，记录新旧密钥指纹与影响/失败条数；不落密钥、不落明文。并发轮换由 `url_seal_rotations` 的唯一活跃索引挡住（`URL_SEAL_ROTATE_IN_PROGRESS`），新密钥格式非法返回 `URL_SEAL_KEY_INVALID`；轮换前必须停 Worker，避免半个库用旧密钥解密。
+- 索引提交凭据同样只走环境变量；无凭据时返回 `INDEXING_ENGINE_NOT_CONFIGURED`，不落空提交记录，避免"看起来提交成功"。
+- 测量幂等：同一问题集最多一个 `queued/running` 快照，由部分唯一索引 `uq_measurement_snapshots_active` 兜底，重复提交复用快照并返回 `Idempotent-Replay: true`。
+- SSE 中断标记：`measurement_runs.truncated` 与 `measurement_answers.truncated` 落库，快照/单元格状态为 `partial`，前端显示“中断/不完整”。
+- 健康检查同时做读探针与事务内写探针；数据库只读时返回 503，并区分 `readable` / `writable`。
+- 生产建议：关闭 `/docs`、前置反向代理限流、PostgreSQL 独立账号。
+
+---
+
+## 13. 本地运行与验证
+
+### 13.1 Docker Compose（交付要求的一条命令）
+
+```bash
+# 非本地环境必须配置可执行地址加密密钥（API 与 Worker 必须一致），否则启动失败
+export GEO_URL_SEAL_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+docker compose up --build -d
+# 前端      http://localhost:8080
+# 后端 API  http://localhost:8000
+# 健康检查  http://localhost:8000/api/v1/health
+```
+
+服务：`db`（PostgreSQL）→ `migrate`（建表）→ `api` + `worker` → `web`（nginx 静态 + `/api` 代理）。`api` 健康检查通过后 `web` 才启动。
+
+### 13.2 本地开发（无 Docker）
+
+```bash
+make install     # 后端 venv + 前端依赖
+make dev         # API:8000 + Worker + 前端:5173
+make test        # 后端测试（含契约一致性）
+make lint
+make contract
+make e2e-install # 安装 Playwright 与 Chromium（首次）
+make e2e         # 一条命令起 API + Worker + 前端 + 静态样本站跑端到端
+```
+
+`make e2e` 由 `playwright.config.ts` 的 `webServer` 拉起 `e2e/support/stack.mjs`：临时 SQLite
+（`e2e/.tmp/web-e2e.db`）→ `app.db.init` 迁移 → API（默认 18321）→ Worker → Vite（18322）
+→ 静态样本站（18323）；就绪后把地址写入 `e2e/.tmp/run.json`，用例只读该文件、不硬编码端口，
+结束后统一回收子进程。失败保留 trace、截图与运行栈日志（`e2e/.tmp/logs`）。
+
+### 13.3 验证清单
+
+- `GET /api/v1/health/live` 返回 200；
+- `GET /api/v1/health` 数据库 `ok`、Worker `ok`（刚启动时若 Worker 未心跳会短暂 `stale`）；
+- 前端提交 URL 后 1-3 秒内看到进度与结果；
+- 提交 `robots.txt` 禁止的路径返回 `ROBOTS_DISALLOWED`；
+- 无 AI Key 时 `ai.mode=local_heuristic`、`weights={programmatic:1, ai:0}`；
+- 批量诊断可创建并返回批次进度；
+- 收录文件生成后可写入站点根目录，`validate` 由 404 转为三项全部通过；
+- 创建站点后 `POST /sites/{id}/crawl` 返回 202，页面清单与 `/overview` 聚合分随之更新；同一站点重复提交返回 409 `CRAWL_ALREADY_RUNNING`；
+- 生成改写返回 diff、逐规则 Δ 与复评分；无 Key 时 `engine=extraction`，有 Key 时尝试 `engine=llm` 且失败自动回落；
+- 无引擎凭据时 `POST /indexing/submit` 返回 409 `INDEXING_ENGINE_NOT_CONFIGURED`，不产生伪造提交记录；
+- `POST /admin/url-seal/rotate` 返回影响/失败条数，并发第二次轮换被唯一索引挡住返回 409；
+- 所有测试通过，契约校验通过，`make e2e` 30 通过 / 4 跳过。
+
+---
+
+## 14. CI 与质量门禁
+
+| Job | 内容 |
+|---|---|
+| backend | Python 3.12；`ruff check`；`pytest`（解析、规则、URL、robots/抓取、队列、API 垂直链路、站点/改写/索引提交/竞品/轮换、并发与迁移、契约一致性），当前 445 条全绿 |
+| frontend | Node 22；`npm ci`；`tsc --noEmit` + `vite build` |
+| contract | `openapi-spec-validator` 校验 `contracts/openapi.yaml`（43 路径 / 153 schema） |
+| e2e | `needs: [backend, frontend, contract]`；安装后端与前端依赖 + Chromium；`npm run e2e` 起 API + Worker + 前端 + 静态样本站跑 Playwright（30 通过 / 4 跳过）；失败上传 `e2e/report` 与 `e2e/.tmp/logs` |
+
+quality gate 串联：ruff / pytest、契约校验、前端 typecheck+build 全部通过后才跑 E2E，避免用端到端掩盖静态或单测问题。
+
+回归红线：`scoring.breakdown` 之和必须等于 `programmatic_score`；契约字段与 Pydantic 模型必须一致；无 Key 场景必须成功产出报告；空库与已有库都必须能升到最新迁移并重复执行幂等。
+
+---
+
+## 15. 后续阶段计划
+
+| 阶段 | 目标 | 主要工作 | 建议负责人 | 退出标准 |
+|---|---|---|---|---|
+| P1 收录管理 | 能诊断并生成收录文件 | robots/sitemap/llms.txt 生成与校验、JSON-LD 生成器、索引验证 | 后端 + 算法 | 输入站点输出可下载的收录文件包 |
+| P2 多平台诊断 | 真实测量 AI 可见性 | 平台适配器（ChatGPT/Perplexity/Gemini/豆包）、问题集、引用抽取、PWC | 算法 + 后端 | 一个问题集在 2 个平台出可见度报告 |
+| P3 优化闭环 | 从诊断到改写 | 9 种方法改写 Prompt、diff、复评分、人工审核、AutoGEO 规则提取 | 算法 + 前端 | 改写前后分数对比可展示，审核可操作 |
+| P4 排名监测 | 趋势与告警 | 定时任务、快照表、趋势图、告警 | 后端 + 前端 | 按日/周出趋势，异常可告警 |
+| P5 交付与规模化 | 静态化与性能 | 静态预生成、Cache、分布式限速、迁移工具（Alembic） | 架构 + 后端 | 多 Worker 下队列与限速正确 |
+
+依赖关系：P2 依赖 P1 的站点模型；P3 依赖 P2 的可见度指标；P4 依赖 P2/P3 的数据结构。
+
+当前进度（final / main 分支，v1.7.0）：P1–P4 的平台能力均已实现，P5 完成迁移与 CI 门禁。
+
+- P1：生成与校验（`/indexing/generate`、`/indexing/validate`）、JSON-LD 生成、sitemap 同源抓取、收录复检与历史、索引提交（`/indexing/submit`、`/indexing/submissions`）均已可用；
+- P2：五种平台适配器 + 本地降级、引用抽取与 PWC、问题集/快照/报告矩阵/人工粘贴、竞品对比（`/competitors`）与前端测量页面均可用；豆包/千问网页版会话适配器仍为 experimental，签名需从浏览器注入；
+- P3：规则式改写管线与 LLM 改写回落、diff / 逐规则 Δ / 复评分、审核、三种导出与 webhook/文件发布全部可用，前端有站点清单、改写审核与发布页；
+- P4：站点级多页爬取与聚合概览、定时任务、告警已闭环；趋势页仍基于诊断记录聚合，独立趋势快照表未做；
+- P5：Alembic 迁移至 `0009`，CI 含后端/前端/契约/E2E 四道门禁；静态化与分布式限速未做。
+
+---
+
+## 16. 分工与契约边界
+
+- **后端**：维护 1.5.1 全部路由（`/sites` 全套含 `DELETE`、`/rewrites` 生成/审核/导出/发布、`/indexing/submit`、`/competitors`、`/admin/url-seal/rotate`）与后台任务（站点爬取、发布、轮换）；不得修改 `ScoringInfo` 语义。
+- **前端**：维护站点清单/详情/概览、改写列表/审核/导出/发布、索引提交、竞品对比与运维页；只依赖契约，不直接拼后端内部字段。
+- **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）；LLM 改写提示词与回落策略由算法与后端共同维护。
+- **测试**：维护单测、契约一致性、并发/迁移回归与 Playwright E2E（`e2e/`，30 通过 / 4 跳过）；契约测试作为合并门禁。
+- **架构师**：契约变更评审、阶段验收、性能与安全基线；`main` 与 `final` 的合并门禁执行人。
+
+协作规则：改契约 = 改 `openapi.yaml` + Pydantic 模型 + 前端类型 + 契约测试，同一 PR；任何临时方案不得绕过队列或降级原则。
+
+---
+
+## 17. 已知限制
+
+1. 不做 JS 渲染，SPA 正文可能为空；站点爬取按 HTML 链接发现页面，不解析 sitemap 作为唯一来源；
+2. 程序化评分上限 87（忠实 README 加分表），S 级需要接近满分；
+3. 关键词密度是启发式 2-gram，仅展示不评分；
+4. 进程内限速，多 Worker 需外部化（Redis 或 DB 令牌）；
+5. Docker Compose 需 Docker 24+；当前开发沙箱未安装 Docker，Compose 文件未在该环境实际拉起（本地无容器链路已完整验证）；
+6. 趋势页当前基于 `audits` 列表与详情做同站点聚合；定时任务与告警已独立落地，但趋势聚合尚未改用测量快照；
+7. 改写默认抽取式；配置平台 Key 后才尝试 LLM 生成，未在真实模型上做质量评测，仅做格式与时延护栏；
+8. 索引提交依赖各引擎凭据（IndexNow / 百度 / Google），无凭据时只做校验与配置提示，不伪造提交结果；
+9. 竞品对比取自已有快照，不额外触发平台调用；无快照时返回空矩阵而非伪造数据；
+10. E2E 覆盖七个既有页面与问题集六视图；站点、改写、索引提交、竞品的 4 条用例仍为 skip（对应功能已实现，待补 UI 端到端断言）。
+
+---
+
+## 18. v1.7.0：main 已是完整系统
+
+`main` 由 `final` 合入，包含 v1 骨架以来的全部能力，不再有「契约已冻结、实现待补」的悬空端点：
+
+| 维度 | 状态 |
+|---|---|
+| 契约 | `contracts/openapi.yaml` 1.5.1，43 个路径 / 153 个 schema，与 Pydantic 模型逐字段一致 |
+| 数据库 | Alembic `0001 → 0009`；空库、`0007` 旧库、`0008` 旧库均可升级到 `0009`，重复执行幂等 |
+| 后端 | 445 条 pytest 全绿，ruff 无告警；站点/改写/索引提交/竞品/轮换路由与后台任务全部实现 |
+| 前端 | `tsc --noEmit` 与 `vite build` 通过；站点、改写、索引提交、竞品、运维页面已接入 |
+| E2E | Playwright 34 条：30 通过、4 跳过（跳过项为已知待补 UI 断言） |
+| CI | GitHub Actions 四 job：backend / frontend / contract / e2e，E2E 依赖前三者通过 |
+| 无 Key 降级 | 抓取与诊断、改写、测量、索引提交在无任何外部 Key 时均给出明确降级结果，不伪造成功 |
+
+一条命令验证：
+
+```bash
+make install && make test && make lint && make contract
+make frontend-build && make e2e
+```
+
+尚未覆盖的能力集中在 §1.4 与 §17：账号体系、静态预生成/Cache、分布式限速与调度，以及依赖真实平台 Key 的生成质量评测。
