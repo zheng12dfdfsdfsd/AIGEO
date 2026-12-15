@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { CheckCheck, RefreshCw } from "lucide-react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { CheckCheck, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 
 import { listAlerts, readAlert, readAllAlerts } from "../api/alerts";
 import { ApiError, toApiError } from "../api/client";
 import { alertDescription } from "../alertText";
+import { AlertDeliveryTable } from "../components/AlertDeliveryTable";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { indexingCheckPath, questionSetPath, reportPath } from "../router";
 import type { AlertItem, AlertKind } from "../types";
@@ -51,6 +52,7 @@ export function AlertsPage() {
   const [readingAll, setReadingAll] = useState(false);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,6 +149,9 @@ export function AlertsPage() {
           </p>
         </div>
         <div className="page-head-actions">
+          <a className="secondary-button" href="#/alerts/channels">
+            告警渠道
+          </a>
           <button
             type="button"
             className="secondary-button"
@@ -271,51 +276,79 @@ export function AlertsPage() {
                   <th scope="col">提醒内容</th>
                   <th scope="col">时间</th>
                   <th scope="col">操作</th>
+                  <th scope="col">外发记录</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => {
                   const link = alertLink(item);
+                  const expanded = expandedId === item.id;
                   return (
-                    <tr key={item.id} className={item.read_at ? "" : "alert-row-unread"}>
-                      <td>
-                        <span className={`badge ${item.read_at ? "badge-neutral" : "badge-ok"}`}>
-                          {item.read_at ? "已读" : "未读"}
-                        </span>
-                      </td>
-                      <td>{ALERT_KIND_LABELS[item.kind]}</td>
-                      <td>
-                        <span className={`badge severity-${item.severity}`}>
-                          {ALERT_SEVERITY_LABELS[item.severity]}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="cell-stack alert-content">
-                          <strong>{item.title}</strong>
-                          <span className="muted small">{alertDescription(item)}</span>
-                        </div>
-                      </td>
-                      <td>{formatDateTime(item.created_at)}</td>
-                      <td>
-                        <div className="button-row">
-                          {item.read_at ? null : (
-                            <button
-                              type="button"
-                              className="link-button"
-                              onClick={() => handleRead(item)}
-                              disabled={readingId === item.id}
-                            >
-                              {readingId === item.id ? "处理中…" : "标记已读"}
-                            </button>
-                          )}
-                          {link ? (
-                            <a className="table-link" href={link.href}>
-                              {link.label}
-                            </a>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
+                    <Fragment key={item.id}>
+                      <tr className={item.read_at ? "" : "alert-row-unread"}>
+                        <td>
+                          <span className={`badge ${item.read_at ? "badge-neutral" : "badge-ok"}`}>
+                            {item.read_at ? "已读" : "未读"}
+                          </span>
+                        </td>
+                        <td>{ALERT_KIND_LABELS[item.kind]}</td>
+                        <td>
+                          <span className={`badge severity-${item.severity}`}>
+                            {ALERT_SEVERITY_LABELS[item.severity]}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="cell-stack alert-content">
+                            <strong>{item.title}</strong>
+                            <span className="muted small">{alertDescription(item)}</span>
+                          </div>
+                        </td>
+                        <td>{formatDateTime(item.created_at)}</td>
+                        <td>
+                          <div className="button-row">
+                            {item.read_at ? null : (
+                              <button
+                                type="button"
+                                className="link-button"
+                                onClick={() => handleRead(item)}
+                                disabled={readingId === item.id}
+                              >
+                                {readingId === item.id ? "处理中…" : "标记已读"}
+                              </button>
+                            )}
+                            {link ? (
+                              <a className="table-link" href={link.href}>
+                                {link.label}
+                              </a>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="link-button"
+                            aria-expanded={expanded}
+                            onClick={() => setExpandedId(expanded ? null : item.id)}
+                          >
+                            {expanded ? (
+                              <ChevronDown className="icon" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="icon" aria-hidden="true" />
+                            )}
+                            {expanded ? "收起" : "查看记录"}
+                          </button>
+                        </td>
+                      </tr>
+                      {expanded ? (
+                        <tr className="issue-detail-row">
+                          <td colSpan={7}>
+                            <div className="issue-detail">
+                              <AlertDeliveryTable alertId={item.id} />
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>

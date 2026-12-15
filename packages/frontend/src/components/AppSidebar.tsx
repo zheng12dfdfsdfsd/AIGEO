@@ -12,6 +12,7 @@ import {
   Send,
   Server,
   TrendingUp,
+  Webhook,
   type LucideIcon,
 } from "lucide-react";
 
@@ -86,6 +87,12 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { page: "schedules", href: "#/schedules", label: "定时任务", icon: CalendarClock },
       { page: "alerts", href: "#/alerts", label: "告警", icon: Bell },
+      {
+        page: "alert-channels",
+        href: "#/alerts/channels",
+        label: "告警渠道",
+        icon: Webhook,
+      },
     ],
   },
   {

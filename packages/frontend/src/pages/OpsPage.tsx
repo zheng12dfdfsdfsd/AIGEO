@@ -1,12 +1,41 @@
-import { useState, type FormEvent } from "react";
-import { KeyRound, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 
 import { rotateUrlSealKey } from "../api/admin";
+import { getQueueMetrics } from "../api/metrics";
 import { ApiError, toApiError } from "../api/client";
-import { EmptyState, LoadingState } from "../components/StateViews";
-import type { UrlSealRotateResponse } from "../types";
+import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
+import type { QueueMetricsResponse, UrlSealRotateResponse } from "../types";
+import { formatDateTime } from "../utils";
 
 export function OpsPage() {
+  const [metrics, setMetrics] = useState<QueueMetricsResponse | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState<ApiError | null>(null);
+  const [metricsKey, setMetricsKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMetricsLoading(true);
+    setMetricsError(null);
+    getQueueMetrics()
+      .then((data) => {
+        if (cancelled) return;
+        setMetrics(data);
+        setMetricsLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setMetricsError(toApiError(err, "读取队列指标失败"));
+        setMetricsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [metricsKey]);
+
+  const reloadMetrics = useCallback(() => setMetricsKey((value) => value + 1), []);
+
   const [newKey, setNewKey] = useState("");
   const [dryRun, setDryRun] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -44,6 +73,94 @@ export function OpsPage() {
           </p>
         </div>
       </div>
+
+      <section className="card" aria-label="队列指标">
+        <header className="card-header">
+          <h2>队列指标</h2>
+          <div className="button-row">
+            <span className="muted small">
+              {metrics ? `采集于 ${formatDateTime(metrics.generated_at)}` : "任务队列实时快照"}
+            </span>
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={reloadMetrics}
+              disabled={metricsLoading}
+            >
+              <RefreshCw className="icon" aria-hidden="true" />
+              刷新
+            </button>
+          </div>
+        </header>
+        {metricsLoading ? (
+          <LoadingState label="正在读取队列指标…" />
+        ) : metricsError ? (
+          <ErrorState
+            title="队列指标加载失败"
+            code={metricsError.code}
+            message={metricsError.message}
+            onRetry={reloadMetrics}
+          />
+        ) : !metrics ? (
+          <EmptyState
+            title="暂无队列指标"
+            description="任务队列开始运转后，这里会显示排队、运行、失败与重试情况。"
+          />
+        ) : (
+          <div className="stat-row">
+            <div className="stat">
+              <span className="stat-label">排队中</span>
+              <strong className="stat-value">
+                {metrics.queued}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">
+                最早排队于 {formatDateTime(metrics.oldest_queued_at)}
+              </span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">运行中</span>
+              <strong className="stat-value">
+                {metrics.running}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">正在执行的诊断任务</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">失败</span>
+              <strong className="stat-value">
+                {metrics.failed}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">需要人工处理的任务</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">重试次数</span>
+              <strong className="stat-value">
+                {metrics.retry_count}
+                <span className="stat-unit">次</span>
+              </strong>
+              <span className="stat-hint">可重试错误累计回到排队的次数</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">活跃批次</span>
+              <strong className="stat-value">
+                {metrics.batches_active}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">仍在排队或执行中的批量诊断</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">累计任务</span>
+              <strong className="stat-value">
+                {metrics.total}
+                <span className="stat-unit">个</span>
+              </strong>
+              <span className="stat-hint">包含已完成与失败的历史任务</span>
+            </div>
+          </div>
+        )}
+      </section>
 
       <section className="card" aria-label="密钥轮换说明">
         <header className="card-header">

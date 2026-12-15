@@ -5,6 +5,7 @@ import { getCapabilities } from "./api/audits";
 import { listAlerts } from "./api/alerts";
 import { DEV_MOCK_ENABLED } from "./api/client";
 import { AppSidebar } from "./components/AppSidebar";
+import { AlertChannelsPage } from "./pages/AlertChannelsPage";
 import { AlertsPage } from "./pages/AlertsPage";
 import { BatchPage } from "./pages/BatchPage";
 import { ConsolePage } from "./pages/ConsolePage";
@@ -90,7 +91,7 @@ export default function App() {
           <div className="dev-banner" role="status">
             <FlaskConical className="icon" aria-hidden="true" />
             <span>
-              示例数据已开启：站点、改写、索引提交、竞品对比与密钥轮换使用本地示例数据。
+              示例数据已开启：站点、静态产物、改写、索引提交、测量趋势、告警渠道、竞品对比与队列指标使用本地示例数据。
             </span>
           </div>
         ) : null}
@@ -117,6 +118,7 @@ export default function App() {
             <ScheduleDetailPage scheduleId={route.scheduleId} />
           ) : null}
           {route.page === "alerts" ? <AlertsPage /> : null}
+          {route.page === "alert-channels" ? <AlertChannelsPage /> : null}
           {route.page === "ops" ? <OpsPage /> : null}
           {route.page === "measurement-platforms" ? <MeasurementPlatformsPage /> : null}
           {route.page === "measurement-questions" ? <QuestionSetsPage /> : null}

@@ -2907,6 +2907,55 @@ select {
   margin-top: 12px;
 }
 
+/* 站点爬取、静态产物与告警渠道 */
+.crawl-skip-table {
+  max-width: 360px;
+}
+
+.artifacts-table {
+  min-width: 920px;
+}
+
+.channels-table {
+  min-width: 980px;
+}
+
+.deliveries-table,
+.trend-table {
+  min-width: 760px;
+}
+
+.rewrite-engine-meta {
+  margin-top: 14px;
+}
+
+.trend-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trend-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.segmented-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.segmented-wrap .segmented-item {
+  border: 1px solid var(--border);
+}
+
+.segmented-wrap .segmented-item-active {
+  border-color: var(--primary);
+}
+
 /* 响应式 */
 @media (max-width: 1180px) {
   .split {

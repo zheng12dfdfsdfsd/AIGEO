@@ -7,6 +7,12 @@
  * 契约版本：contracts/openapi.yaml 1.6.0（rewrites 增加 engine 字段）。
  */
 import type {
+  AlertChannelCreateRequest,
+  AlertChannelListResponse,
+  AlertChannelSummary,
+  AlertChannelTestResponse,
+  AlertChannelUpdateRequest,
+  AlertDeliveryListResponse,
   CompetitorsResponse,
   IndexingEngine,
   IndexingSubmissionListResponse,
@@ -15,6 +21,8 @@ import type {
   IndexingSubmitItem,
   IndexingSubmitRequest,
   IndexingSubmitResponse,
+  MeasurementPlatform,
+  QueueMetricsResponse,
   RewriteDetail,
   RewriteExportFormat,
   RewriteExportResponse,
@@ -33,8 +41,16 @@ import type {
   SitePageItem,
   SitePageStatus,
   SiteSummary,
+  SiteUpdateRequest,
+  StaticArtifactDetail,
+  StaticArtifactFile,
+  StaticArtifactListResponse,
+  StaticArtifactSummary,
+  StaticGenerateResponse,
   UrlSealRotateRequest,
   UrlSealRotateResponse,
+  VisibilityTrendPoint,
+  VisibilityTrendResponse,
 } from "../types";
 import { ApiError } from "./client";
 import { REWRITE_METHODS } from "../utils";
@@ -91,6 +107,7 @@ interface MockCrawl {
   startedAt: number;
   plan: { url: string; title: string; score: number; status: SitePageStatus }[];
   added: number;
+  seen: Set<string>;
 }
 
 const SITE_ONE = "11111111-1111-4111-8111-111111111111";
@@ -200,6 +217,10 @@ function advanceCrawl(site: MockSite): void {
   const crawl = mockCrawls.get(site.summary.id);
   if (!crawl || crawl.summary.status === "failed") return;
   const elapsed = Date.now() - crawl.startedAt;
+  crawl.summary.skipped = Object.values(crawl.summary.skipped_reasons).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
   if (elapsed > 600 && crawl.summary.status === "queued") {
     crawl.summary.status = "running";
     crawl.summary.started_at = nowIso();
@@ -223,7 +244,7 @@ function advanceCrawl(site: MockSite): void {
       };
       site.pages.push(existing);
       crawl.added += 1;
-      crawl.summary.discovered = crawl.added;
+      crawl.summary.discovered += 1;
       site.summary.updated_at = nowIso();
     }
     if (existing && elapsed >= finishedAt && existing.status === "crawling") {
@@ -235,6 +256,14 @@ function advanceCrawl(site: MockSite): void {
       existing.updated_at = nowIso();
       crawl.summary.crawled += 1;
       site.summary.updated_at = nowIso();
+    }
+    if (existing && elapsed >= discoveredAt && !crawl.seen.has(item.url)) {
+      crawl.seen.add(item.url);
+      if (existing.status !== "crawling") {
+        crawl.summary.unchanged += 1;
+        crawl.summary.crawled += 1;
+        crawl.summary.discovered += 1;
+      }
     }
   });
 
@@ -353,8 +382,15 @@ function crawlSite(siteId: string, body: SiteCrawlRequest): SiteCrawlSummary {
     crawled: 0,
     skipped: 0,
     unchanged: 0,
-    sitemap_urls: [],
-    skipped_reasons: {},
+    sitemap_urls:
+      (body.mode ?? "shallow") === "full" && (body.respect_sitemap ?? true)
+        ? [
+            `https://${site.summary.domain}/sitemap.xml`,
+            `https://${site.summary.domain}/sitemap-blog.xml`,
+          ]
+        : [],
+    skipped_reasons:
+      (body.mode ?? "shallow") === "full" ? { robots: 1, non_html: 2, limit: 1 } : {},
     rate_limited_until: null,
     error_code: null,
     error_message: null,
@@ -367,8 +403,353 @@ function crawlSite(siteId: string, body: SiteCrawlRequest): SiteCrawlSummary {
     startedAt: Date.now(),
     plan: plan.map((item) => ({ ...item, status: "pending" })),
     added: 0,
+    seen: new Set(),
   });
   return copy(summary);
+}
+
+function crawlOr404(siteId: string, crawlId: string): SiteCrawlSummary {
+  const site = siteOr404(siteId);
+  advanceCrawl(site);
+  const crawl = mockCrawls.get(siteId);
+  if (!crawl || crawl.summary.id !== crawlId) {
+    throw new ApiError("CRAWL_NOT_FOUND", "未找到对应的抓取任务");
+  }
+  return copy(crawl.summary);
+}
+
+function updateSiteMock(siteId: string, body: SiteUpdateRequest): SiteSummary {
+  const site = siteOr404(siteId);
+  if (body.name !== undefined && body.name !== null) {
+    if (!body.name.trim()) throw new ApiError("VALIDATION_ERROR", "站点名称不能为空");
+    site.summary.name = body.name.trim();
+  }
+  if (body.domain !== undefined && body.domain !== null) {
+    const domain = body.domain
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      .split("?")[0]
+      .toLowerCase();
+    if (!domain) throw new ApiError("VALIDATION_ERROR", "域名不能为空");
+    if (
+      mockSites.some(
+        (item) => item.summary.id !== siteId && item.summary.domain.toLowerCase() === domain,
+      )
+    ) {
+      throw new ApiError("SITE_DOMAIN_CONFLICT", `域名已存在：${domain}`);
+    }
+    site.summary.domain = domain;
+  }
+  if (body.tags !== undefined && body.tags !== null) {
+    site.summary.tags = body.tags.filter(Boolean).slice(0, 20);
+  }
+  if (body.default_question_set_id !== undefined) {
+    site.summary.default_question_set_id = body.default_question_set_id;
+  }
+  site.summary.updated_at = nowIso();
+  return siteSummary(site);
+}
+
+function deleteSiteMock(siteId: string): { deleted: boolean } {
+  const site = siteOr404(siteId);
+  const crawl = mockCrawls.get(siteId);
+  if (crawl && (crawl.summary.status === "queued" || crawl.summary.status === "running")) {
+    throw new ApiError(
+      "CRAWL_ALREADY_RUNNING",
+      "该站点已有进行中的爬取任务，请等待完成后再删除",
+    );
+  }
+  mockSites.splice(mockSites.indexOf(site), 1);
+  mockCrawls.delete(siteId);
+  mockArtifacts.delete(siteId);
+  return { deleted: true };
+}
+
+/* ------------------------------- 静态产物 -------------------------------- */
+
+const mockArtifacts = new Map<string, StaticArtifactSummary[]>();
+const mockArtifactFiles = new Map<string, StaticArtifactFile[]>();
+
+function fakeSha(seed: string): string {
+  return seed
+    .split("")
+    .reduce((acc, char) => `${acc}${char.charCodeAt(0).toString(16)}`, "")
+    .padEnd(64, "0")
+    .slice(0, 64);
+}
+
+function buildArtifactFiles(site: MockSite, version: number): StaticArtifactFile[] {
+  const first = site.pages[0];
+  const entries: { path: string; kind: StaticArtifactFile["kind"]; source: string | null }[] = [
+    { path: "llms.txt", kind: "llms_txt", source: null },
+    { path: "robots.txt", kind: "robots_txt", source: null },
+    { path: "sitemap.xml", kind: "sitemap_xml", source: null },
+    { path: "manifest.json", kind: "manifest", source: null },
+    { path: "jsonld/home.json", kind: "jsonld", source: first?.url ?? null },
+    { path: "markdown/home.md", kind: "markdown", source: first?.url ?? null },
+  ];
+  return entries.map((entry, index) => ({
+    path: entry.path,
+    kind: entry.kind,
+    sha256: fakeSha(`v${version}-${entry.path}-${index}`),
+    size: 1024 + index * 768,
+    source_url: entry.source,
+  }));
+}
+
+function artifactOr404(artifactId: string): StaticArtifactSummary {
+  for (const list of mockArtifacts.values()) {
+    const found = list.find((item) => item.id === artifactId);
+    if (found) return found;
+  }
+  notFound("ARTIFACT");
+}
+
+function generateArtifactsMock(siteId: string): StaticGenerateResponse {
+  const site = siteOr404(siteId);
+  const list = mockArtifacts.get(siteId) ?? [];
+  if (list.some((item) => item.status === "queued" || item.status === "generating")) {
+    throw new ApiError("STATIC_GENERATION_FAILED", "已有产物生成任务在进行中");
+  }
+  if (site.pages.length === 0) {
+    throw new ApiError("STATIC_GENERATION_FAILED", "站点还没有已抓取的页面，无法生成产物");
+  }
+  const version = list.reduce((max, item) => Math.max(max, item.version), 0) + 1;
+  const createdAt = nowIso();
+  const files = buildArtifactFiles(site, version);
+  const summary: StaticArtifactSummary = {
+    id: uid(),
+    site_id: siteId,
+    status: "ready",
+    version,
+    file_count: files.length,
+    total_bytes: files.reduce((sum, file) => sum + file.size, 0),
+    source_page_count: site.pages.length,
+    previous_artifact_id: list[0]?.id ?? null,
+    diff_summary:
+      list.length === 0
+        ? null
+        : { added: 1, removed: 0, changed: 1, unchanged: Math.max(0, files.length - 2) },
+    error_code: null,
+    error_message: null,
+    created_at: createdAt,
+    ready_at: createdAt,
+    updated_at: createdAt,
+  };
+  mockArtifacts.set(siteId, [summary, ...list]);
+  mockArtifactFiles.set(summary.id, files);
+  return {
+    artifact_id: summary.id,
+    site_id: siteId,
+    status: summary.status,
+    created_at: createdAt,
+  };
+}
+
+function artifactDetailMock(artifactId: string): StaticArtifactDetail {
+  const summary = artifactOr404(artifactId);
+  const files = mockArtifactFiles.get(artifactId) ?? [];
+  return {
+    ...copy(summary),
+    manifest: {
+      version: summary.version,
+      generated_at: summary.ready_at,
+      file_count: summary.file_count,
+      sha256: files.map((file) => ({ path: file.path, sha256: file.sha256 })),
+    },
+    files: copy(files),
+  };
+}
+
+/* ------------------------------- 告警渠道 -------------------------------- */
+
+const mockChannels: AlertChannelSummary[] = [];
+
+function channelOr404(channelId: string): AlertChannelSummary {
+  const found = mockChannels.find((item) => item.id === channelId);
+  if (!found) notFound("ALERT_CHANNEL");
+  return found;
+}
+
+function sanitizeConfig(
+  kind: AlertChannelSummary["kind"],
+  body: AlertChannelCreateRequest | AlertChannelUpdateRequest,
+): { config: Record<string, unknown>; secretConfigured: boolean } {
+  if (kind === "email" && body.email) {
+    return {
+      config: {
+        smtp_host: body.email.smtp_host,
+        smtp_port: body.email.smtp_port ?? 587,
+        tls_mode: body.email.tls_mode ?? "starttls",
+        username: body.email.username ?? null,
+        from_address: body.email.from_address,
+        to: body.email.to,
+      },
+      secretConfigured: Boolean(body.email.password),
+    };
+  }
+  if (kind === "webhook" && body.webhook) {
+    return {
+      config: {
+        url: body.webhook.url,
+        header_names: Object.keys(body.webhook.headers ?? {}),
+      },
+      secretConfigured: Boolean(body.webhook.secret),
+    };
+  }
+  return { config: {}, secretConfigured: false };
+}
+
+function createChannelMock(body: AlertChannelCreateRequest): AlertChannelSummary {
+  if (!body.name.trim()) throw new ApiError("ALERT_CHANNEL_INVALID", "渠道名称不能为空");
+  if (mockChannels.some((item) => item.name === body.name.trim())) {
+    throw new ApiError("ALERT_CHANNEL_INVALID", "渠道名称重复");
+  }
+  const { config, secretConfigured } = sanitizeConfig(body.kind, body);
+  const createdAt = nowIso();
+  const summary: AlertChannelSummary = {
+    id: uid(),
+    name: body.name.trim(),
+    kind: body.kind,
+    enabled: body.enabled ?? true,
+    config,
+    secret_configured: secretConfigured,
+    secret_fingerprint: secretConfigured ? `fp_${uid().replace(/-/g, "").slice(0, 12)}` : null,
+    last_tested_at: null,
+    last_test_status: null,
+    last_test_error: null,
+    created_at: createdAt,
+    updated_at: createdAt,
+  };
+  mockChannels.unshift(summary);
+  return copy(summary);
+}
+
+function updateChannelMock(
+  channelId: string,
+  body: AlertChannelUpdateRequest,
+): AlertChannelSummary {
+  const channel = channelOr404(channelId);
+  if (body.name !== undefined) {
+    if (!body.name.trim()) throw new ApiError("ALERT_CHANNEL_INVALID", "渠道名称不能为空");
+    channel.name = body.name.trim();
+  }
+  if (body.enabled !== undefined) channel.enabled = body.enabled;
+  const { config, secretConfigured } = sanitizeConfig(channel.kind, body);
+  if (Object.keys(config).length > 0) {
+    channel.config = config;
+    if (secretConfigured) {
+      channel.secret_configured = true;
+      channel.secret_fingerprint = `fp_${uid().replace(/-/g, "").slice(0, 12)}`;
+    }
+  }
+  channel.updated_at = nowIso();
+  return copy(channel);
+}
+
+function testChannelMock(channelId: string): AlertChannelTestResponse {
+  const channel = channelOr404(channelId);
+  const url = typeof channel.config.url === "string" ? channel.config.url : "";
+  const failed = url.includes("fail") || channel.name.includes("失败");
+  const attemptedAt = nowIso();
+  channel.last_tested_at = attemptedAt;
+  channel.last_test_status = failed ? "failed" : "succeeded";
+  channel.last_test_error = failed ? "连接目标失败，请检查地址与签名配置" : null;
+  channel.updated_at = attemptedAt;
+  return {
+    channel_id: channel.id,
+    status: channel.last_test_status,
+    http_status: failed ? null : 200,
+    error_code: failed ? "ALERT_DELIVERY_FAILED" : null,
+    error_message: channel.last_test_error,
+    latency_ms: failed ? 1200 : 186,
+    attempted_at: attemptedAt,
+  };
+}
+
+function deliveriesMock(alertId: string): AlertDeliveryListResponse {
+  const channel = mockChannels[0];
+  const base = {
+    alert_id: alertId,
+    channel_id: channel?.id ?? uid(),
+    channel_name: channel?.name ?? "运维邮件组",
+    max_attempts: 3,
+  };
+  const items = [
+    {
+      ...base,
+      id: uid(),
+      status: "succeeded" as const,
+      attempts: 1,
+      http_status: 200,
+      smtp_error: null,
+      error_code: null,
+      error_message: null,
+      next_retry_at: null,
+      last_attempt_at: minutesAgo(30),
+      created_at: minutesAgo(32),
+      updated_at: minutesAgo(30),
+    },
+    {
+      ...base,
+      id: uid(),
+      status: "pending" as const,
+      attempts: 2,
+      http_status: 502,
+      smtp_error: null,
+      error_code: "ALERT_DELIVERY_FAILED",
+      error_message: "目标返回 502，已进入重试队列",
+      next_retry_at: minutesAgo(-5),
+      last_attempt_at: minutesAgo(3),
+      created_at: minutesAgo(6),
+      updated_at: minutesAgo(3),
+    },
+  ];
+  return { items, total: items.length };
+}
+
+/* ------------------------------- 趋势与指标 ------------------------------ */
+
+function trendMock(questionSetId: string, params: URLSearchParams): VisibilityTrendResponse {
+  const requested = (params.get("platforms") ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean) as MeasurementPlatform[];
+  const platforms: MeasurementPlatform[] =
+    requested.length > 0 ? requested : ["perplexity", "doubao"];
+  const limit = Math.max(1, Math.min(50, Number(params.get("limit") ?? 20)));
+  const count = Math.min(limit, 8);
+  const items: VisibilityTrendPoint[] = Array.from({ length: count }, (_, index) => ({
+    snapshot_id: uid(),
+    captured_at: minutesAgo((count - index) * 1440),
+    platforms,
+    questions_count: 12,
+    mention_rate: Math.min(0.86, 0.44 + index * 0.05),
+    citation_rate: Math.min(0.62, 0.22 + index * 0.045),
+    visibility: Math.min(88, 46 + index * 4.8),
+    avg_rank: index === 0 ? null : Math.max(1.2, 4.8 - index * 0.4),
+  }));
+  return {
+    question_set_id: questionSetId,
+    platform_filter: platforms,
+    items,
+    total: items.length,
+  };
+}
+
+function queueMetricsMock(): QueueMetricsResponse {
+  return {
+    queued: 3,
+    running: 1,
+    succeeded: 24,
+    failed: 2,
+    total: 30,
+    retry_count: 4,
+    batches_active: 1,
+    oldest_queued_at: minutesAgo(6),
+    generated_at: nowIso(),
+  };
 }
 
 /* ---------------------------------- 改写 ---------------------------------- */
@@ -419,6 +800,8 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     note: null,
     reviewed_at: null,
     published_at: null,
+    llm_model: null,
+    llm_elapsed_ms: null,
   },
   {
     id: "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb",
@@ -464,6 +847,8 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     note: "已按审核意见采纳，等待发布窗口。",
     reviewed_at: minutesAgo(95),
     published_at: null,
+    llm_model: "gpt-4o-mini",
+    llm_elapsed_ms: 2140,
   },
   {
     id: "cccccccc-3333-4333-8333-cccccccccccc",
@@ -504,6 +889,8 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     note: "已通过 webhook 发布到内容系统。",
     reviewed_at: daysAgo(1),
     published_at: daysAgo(1),
+    llm_model: null,
+    llm_elapsed_ms: null,
   },
 ];
 
@@ -542,6 +929,8 @@ function createRewriteMock(body: RewriteCreateRequest): RewriteDetail {
     note: null,
     reviewed_at: null,
     published_at: null,
+    llm_model: null,
+    llm_elapsed_ms: null,
   };
   REWRITE_RECORDS.unshift(detail);
   return copy(detail);
@@ -945,6 +1334,14 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
   const siteDetail = pathname.match(/^\/sites\/([^/]+)$/);
   const siteOverviewPath = pathname.match(/^\/sites\/([^/]+)\/overview$/);
   const siteCrawl = pathname.match(/^\/sites\/([^/]+)\/crawl$/);
+  const siteCrawlStatus = pathname.match(/^\/sites\/([^/]+)\/crawls\/([^/]+)$/);
+  const siteStaticGenerate = pathname.match(/^\/sites\/([^/]+)\/static-generate$/);
+  const siteArtifacts = pathname.match(/^\/sites\/([^/]+)\/artifacts$/);
+  const artifactDetail = pathname.match(/^\/artifacts\/([^/]+)$/);
+  const alertChannelTest = pathname.match(/^\/alert-channels\/([^/]+)\/test$/);
+  const alertChannelDetail = pathname.match(/^\/alert-channels\/([^/]+)$/);
+  const alertDeliveries = pathname.match(/^\/alerts\/([^/]+)\/deliveries$/);
+  const trend = pathname.match(/^\/measurement\/question-sets\/([^/]+)\/trend$/);
   const rewriteExport = pathname.match(/^\/rewrites\/([^/]+)\/export$/);
   const rewritePublish = pathname.match(/^\/rewrites\/([^/]+)\/publish$/);
   const rewriteDetail = pathname.match(/^\/rewrites\/([^/]+)$/);
@@ -961,6 +1358,61 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
       decodeURIComponent(siteCrawl[1]),
       body as unknown as SiteCrawlRequest,
     ) as T;
+  }
+  if (siteCrawlStatus && method === "GET") {
+    return crawlOr404(
+      decodeURIComponent(siteCrawlStatus[1]),
+      decodeURIComponent(siteCrawlStatus[2]),
+    ) as T;
+  }
+  if (siteStaticGenerate && method === "POST") {
+    return generateArtifactsMock(decodeURIComponent(siteStaticGenerate[1])) as T;
+  }
+  if (siteArtifacts && method === "GET") {
+    const site = siteOr404(decodeURIComponent(siteArtifacts[1]));
+    const list = mockArtifacts.get(site.summary.id) ?? [];
+    const payload: StaticArtifactListResponse = { items: copy(list), total: list.length };
+    return payload as T;
+  }
+  if (artifactDetail && method === "GET") {
+    return artifactDetailMock(decodeURIComponent(artifactDetail[1])) as T;
+  }
+  if (siteDetail && method === "PATCH") {
+    return updateSiteMock(
+      decodeURIComponent(siteDetail[1]),
+      body as unknown as SiteUpdateRequest,
+    ) as T;
+  }
+  if (siteDetail && method === "DELETE") {
+    return deleteSiteMock(decodeURIComponent(siteDetail[1])) as T;
+  }
+  if (pathname === "/alert-channels" && method === "GET") {
+    const payload: AlertChannelListResponse = {
+      items: copy(mockChannels),
+      total: mockChannels.length,
+    };
+    return payload as T;
+  }
+  if (pathname === "/alert-channels" && method === "POST") {
+    return createChannelMock(body as unknown as AlertChannelCreateRequest) as T;
+  }
+  if (alertChannelTest && method === "POST") {
+    return testChannelMock(decodeURIComponent(alertChannelTest[1])) as T;
+  }
+  if (alertChannelDetail && method === "PATCH") {
+    return updateChannelMock(
+      decodeURIComponent(alertChannelDetail[1]),
+      body as unknown as AlertChannelUpdateRequest,
+    ) as T;
+  }
+  if (alertDeliveries && method === "GET") {
+    return deliveriesMock(decodeURIComponent(alertDeliveries[1])) as T;
+  }
+  if (trend && method === "GET") {
+    return trendMock(decodeURIComponent(trend[1]), url.searchParams) as T;
+  }
+  if (pathname === "/metrics/queue" && method === "GET") {
+    return queueMetricsMock() as T;
   }
   if (siteOverviewPath && method === "GET") {
     return siteOverview(siteOr404(decodeURIComponent(siteOverviewPath[1]))) as T;

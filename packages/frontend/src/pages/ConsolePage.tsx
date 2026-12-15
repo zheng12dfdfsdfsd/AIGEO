@@ -447,19 +447,20 @@ export function ConsolePage() {
                 )}
               </section>
 
-              <section className="card" aria-label="暂未接入的能力">
+              <section className="card" aria-label="竞品对比">
                 <header className="card-header">
-                  <h2>暂未接入</h2>
-                  <span className="badge badge-neutral">待接口</span>
+                  <h2>竞品对比</h2>
+                  <a className="table-link" href="#/measurement/questions">
+                    选择问题集
+                  </a>
                 </header>
-                <ul className="capability-list">
-                  <li className="capability-item">
-                    <div>
-                      <strong>竞品对比与问题集排名</strong>
-                      <span>需要排名类的数据契约</span>
-                    </div>
-                  </li>
-                </ul>
+                <p className="muted small">
+                  在问题集详情里查看目标品牌与竞品在同一批问题上的提及、引用与排名，
+                  也可以切到趋势页观察可见度随快照的变化。
+                </p>
+                <a className="secondary-button" href="#/measurement/questions">
+                  进入竞品对比
+                </a>
               </section>
             </div>
           </div>

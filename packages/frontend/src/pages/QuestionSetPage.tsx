@@ -18,6 +18,7 @@ import { CompetitorView } from "./measurement/CompetitorView";
 import { ManualAnswersView } from "./measurement/ManualAnswersView";
 import { ReportMatrixView } from "./measurement/ReportMatrixView";
 import { RunMeasurementView } from "./measurement/RunMeasurementView";
+import { TrendView } from "./measurement/TrendView";
 
 interface Props {
   questionSetId: string;
@@ -130,6 +131,8 @@ export function QuestionSetPage({ questionSetId, view }: Props) {
             <ManualAnswersView questionSet={questionSet} />
           ) : view === "competitors" ? (
             <CompetitorView questionSet={questionSet} />
+          ) : view === "trend" ? (
+            <TrendView questionSet={questionSet} />
           ) : (
             <CompareSnapshotsView questionSet={questionSet} />
           )}
