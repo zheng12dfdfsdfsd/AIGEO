@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -114,4 +115,12 @@ class SiteCrawl(Base):
     __table_args__ = (
         Index("ix_site_crawls_site_created", "site_id", "created_at"),
         Index("ix_site_crawls_status", "status"),
+        # 同一站点最多一个 queued/running 爬取：并发重复提交只能成功一次。
+        Index(
+            "uq_site_crawls_active",
+            "site_id",
+            unique=True,
+            sqlite_where=text("status IN ('queued', 'running')"),
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
     )

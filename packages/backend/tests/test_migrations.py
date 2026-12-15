@@ -104,6 +104,9 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert {"site_id", "max_depth", "max_urls", "discovered", "crawled", "skipped"} <= {
         column["name"] for column in inspector.get_columns("site_crawls")
     }
+    assert "uq_site_crawls_active" in {
+        index["name"] for index in inspector.get_indexes("site_crawls")
+    }
     assert {"source_type", "audit_id", "site_id", "methods", "diff", "rule_deltas", "rescore"} <= {
         column["name"] for column in inspector.get_columns("rewrites")
     }

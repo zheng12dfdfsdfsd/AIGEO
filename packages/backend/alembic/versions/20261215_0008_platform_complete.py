@@ -81,6 +81,14 @@ def upgrade() -> None:
     )
     op.create_index("ix_site_crawls_site_created", "site_crawls", ["site_id", "created_at"])
     op.create_index("ix_site_crawls_status", "site_crawls", ["status"])
+    op.create_index(
+        "uq_site_crawls_active",
+        "site_crawls",
+        ["site_id"],
+        unique=True,
+        sqlite_where=sa.text("status IN ('queued', 'running')"),
+        postgresql_where=sa.text("status IN ('queued', 'running')"),
+    )
 
     op.create_table(
         "rewrites",
@@ -187,6 +195,7 @@ def downgrade() -> None:
     op.drop_index("ix_rewrites_status_created", table_name="rewrites")
     op.drop_table("rewrites")
 
+    op.drop_index("uq_site_crawls_active", table_name="site_crawls")
     op.drop_index("ix_site_crawls_status", table_name="site_crawls")
     op.drop_index("ix_site_crawls_site_created", table_name="site_crawls")
     op.drop_table("site_crawls")
