@@ -1,4 +1,4 @@
-"""改写与发布接口模型（与 contracts/openapi.yaml 1.5.0 一一对应）。"""
+"""改写与发布接口模型（与 contracts/openapi.yaml 1.5.1 一一对应）。"""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ ALL_REWRITE_METHODS: tuple[RewriteMethod, ...] = (
 
 RewriteSourceType = Literal["audit", "page"]
 RewriteStatus = Literal["draft", "adopted", "rejected", "published"]
+RewriteEngine = Literal["extraction", "llm"]
 RewriteReviewStatus = Literal["adopted", "rejected"]
 RewriteExportFormat = Literal["markdown", "html", "patch"]
 RewritePublishMethod = Literal["webhook", "file_export"]
@@ -72,6 +73,7 @@ class RewriteSummary(BaseModel):
     site_id: str | None
     status: RewriteStatus
     methods: list[RewriteMethod]
+    engine: RewriteEngine
     created_at: datetime
     updated_at: datetime
 

@@ -1,9 +1,17 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.5.0
+  version: 1.5.1
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.5.1 变更（feat/backend-complete，仅新增，不改既有字段）：
+    - 改写结果新增只读字段 `engine`（`extraction` 抽取式 / `llm` 生成式）：
+      配置平台 Key 时尝试 LLM 生成，无 Key、超时、上游失败或输出越界一律回落抽取式；
+    - 新增 `DELETE /sites/{id}`：级联删除页面与爬取记录，存在 queued/running 爬取时
+      返回 409 `CRAWL_ALREADY_RUNNING`；
+    - 数据迁移 20261215_0009：rewrites 增加 engine/llm_model/llm_elapsed_ms/
+      publish_claimed_at，url_seal_rotations 增加唯一活跃索引（并发轮换只允许一个）。
 
     1.5.0 变更（feat/platform-complete，仅新增，不改既有字段）：
     - 新增站点能力：`/sites`（创建/列表）、`/sites/{id}`（详情含页面清单/更新）、
@@ -1210,6 +1218,34 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [sites]
+      operationId: deleteSite
+      summary: 删除站点（级联删除页面与爬取记录）
+      description: |
+        站点下存在 queued/running 的爬取任务时拒绝删除，返回 409 CRAWL_ALREADY_RUNNING。
+        删除成功后站点、页面清单与历史爬取记录一并移除，关联改写保留但 site_id 置空。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: 删除成功
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 站点存在进行中的爬取任务（CRAWL_ALREADY_RUNNING）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -4304,6 +4340,11 @@ components:
       type: string
       enum: [draft, adopted, rejected, published]
 
+    RewriteEngine:
+      type: string
+      description: 实际产出改写文本的引擎；llm 失败/越界时回落 extraction
+      enum: [extraction, llm]
+
     RewriteExportFormat:
       type: string
       enum: [markdown, html, patch]
@@ -4382,6 +4423,7 @@ components:
         - site_id
         - status
         - methods
+        - engine
         - created_at
         - updated_at
       properties:
@@ -4403,6 +4445,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RewriteMethod"
+        engine:
+          $ref: "#/components/schemas/RewriteEngine"
         created_at:
           type: string
           format: date-time

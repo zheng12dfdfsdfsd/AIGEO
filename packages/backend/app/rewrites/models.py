@@ -39,6 +39,11 @@ class Rewrite(Base):
     page_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     methods: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # 实际产出文本的引擎：extraction（规则抽取式）/ llm（平台生成式）。
+    engine: Mapped[str] = mapped_column(String(16), nullable=False, default="extraction")
+    # LLM 观测字段：模型名与耗时（不保存 prompt 全文）。
+    llm_model: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    llm_elapsed_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     original_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     rewritten_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     diff: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -51,6 +56,10 @@ class Rewrite(Base):
         DateTime(timezone=True), nullable=True
     )
     published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # 发布落库前的条件更新占位：保证多进程并发只有一次发布生效。
+    publish_claimed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(

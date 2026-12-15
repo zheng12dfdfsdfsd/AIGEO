@@ -124,6 +124,8 @@ async def publish_rewrite(
         raise ApiError(404, "REWRITE_NOT_FOUND", str(exc)) from exc
     except service.RewriteNotReviewable as exc:
         raise ApiError(409, "REWRITE_NOT_REVIEWABLE", str(exc)) from exc
+    except service.PublishInProgress as exc:
+        raise ApiError(409, "REWRITE_NOT_REVIEWABLE", str(exc)) from exc
     except service.PublishPathEscape as exc:
         raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
     except service.PublishTargetRequired as exc:

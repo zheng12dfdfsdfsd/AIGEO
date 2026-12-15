@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.geo.constants import (
     GRADE_S_THRESHOLD,
 )
 from app.measurement.models import QuestionSet
+from app.rewrites.models import Rewrite
 from app.schemas.site import (
     SiteCrawlSummary,
     SiteDetail,
@@ -291,6 +292,28 @@ class CrawlAlreadyRunning(RuntimeError):
     """同一站点已存在 queued/running 的爬取任务。"""
 
 
+def delete_site(session: Session, site: Site) -> None:
+    """级联删除页面与爬取记录；存在进行中爬取时拒绝。"""
+    active = session.scalar(
+        select(func.count())
+        .select_from(SiteCrawl)
+        .where(
+            SiteCrawl.site_id == site.id,
+            SiteCrawl.status.in_(("queued", "running")),
+        )
+    )
+    if active:
+        raise CrawlAlreadyRunning("站点存在进行中的爬取任务，暂不能删除")
+    # 关联改写保留，site_id 置空；页面与历史爬取记录物理删除。
+    session.execute(
+        update(Rewrite).where(Rewrite.site_id == site.id).values(site_id=None)
+    )
+    session.execute(delete(SitePage).where(SitePage.site_id == site.id))
+    session.execute(delete(SiteCrawl).where(SiteCrawl.site_id == site.id))
+    session.delete(site)
+    session.flush()
+
+
 def mark_stale_crawls(session: Session, stale_seconds: int) -> int:
     """把长时间未更新的 running 爬取标记失败，释放站点的并发名额。"""
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_seconds)
@@ -318,6 +341,7 @@ __all__ = [
     "UnknownQuestionSet",
     "create_crawl",
     "create_site",
+    "delete_site",
     "get_site",
     "list_sites",
     "mark_stale_crawls",

@@ -109,6 +109,17 @@ def crawl_site(siteId: str, payload: SiteCrawlRequest, response: Response) -> Si
     return summary
 
 
+@router.delete("/{siteId}", status_code=204, summary="删除站点（级联页面与爬取记录）")
+def delete_site(siteId: str) -> Response:
+    try:
+        with session_scope() as session:
+            site = _require_site(session, siteId)
+            service.delete_site(session, site)
+        return Response(status_code=204)
+    except service.CrawlAlreadyRunning as exc:
+        raise ApiError(409, "CRAWL_ALREADY_RUNNING", str(exc)) from exc
+
+
 @router.get("/{siteId}/overview", response_model=SiteOverview, summary="站点聚合概览")
 def get_overview(siteId: str) -> SiteOverview:
     with session_scope() as session:

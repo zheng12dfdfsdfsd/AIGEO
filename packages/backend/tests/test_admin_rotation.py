@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
-import app.admin.service as admin_service
+from app.admin.models import UrlSealRotation
 from app.core.url_seal import open_sealed_url, seal_url
 from app.db.models import Audit
 from app.db.session import session_scope
@@ -81,8 +81,6 @@ def test_rotate_dry_run_does_not_write(client) -> None:
     assert "new_key" not in body
     assert _ciphertexts() == before
 
-    from app.admin.models import UrlSealRotation
-
     with session_scope() as session:
         assert session.scalars(select(UrlSealRotation)).all() == []
 
@@ -106,8 +104,6 @@ def test_rotate_reencrypts_both_columns(client) -> None:
     payload = json.loads(open_sealed_url(task_sealed, new_key))
     assert payload["site_url"].endswith("sig=TASK_SECRET")
 
-    from app.admin.models import UrlSealRotation
-
     with session_scope() as session:
         record = session.scalars(select(UrlSealRotation)).one()
         assert record.dry_run is False
@@ -130,14 +126,25 @@ def test_rotate_invalid_key(client) -> None:
     assert response.json()["error"]["code"] == "URL_SEAL_KEY_INVALID"
 
 
-def test_rotate_conflict_when_locked(client) -> None:
-    new_key = Fernet.generate_key().decode()
-    admin_service._ROTATE_LOCK.acquire()
-    try:
-        response = client.post(
-            "/api/v1/admin/url-seal/rotate", json={"new_key": new_key}
+def test_rotate_conflict_when_active_record_exists(client) -> None:
+    with session_scope() as session:
+        session.add(
+            UrlSealRotation(
+                id="active-rotation",
+                status="running",
+                dry_run=False,
+                old_key_fingerprint="old",
+                new_key_fingerprint="new",
+                rotated=0,
+                failed=0,
+                skipped=0,
+                errors=[],
+                started_at=datetime.now(UTC),
+            )
         )
-        assert response.status_code == 409
-        assert response.json()["error"]["code"] == "URL_SEAL_ROTATE_IN_PROGRESS"
-    finally:
-        admin_service._ROTATE_LOCK.release()
+    new_key = Fernet.generate_key().decode()
+    response = client.post(
+        "/api/v1/admin/url-seal/rotate", json={"new_key": new_key}
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "URL_SEAL_ROTATE_IN_PROGRESS"

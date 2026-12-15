@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy import func, select
+
 from app.config import get_settings
 from app.core.queue import claim_next_site_crawl
 from app.db.session import session_scope
 from app.sites.crawler import SiteCrawlRunner
-from app.sites.models import SiteCrawl
+from app.sites.models import SiteCrawl, SitePage
 
 
 def _create(client, domain: str, **overrides):
@@ -126,3 +128,40 @@ def test_site_crawl_not_found(client) -> None:
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "SITE_NOT_FOUND"
     assert client.get("/api/v1/sites/missing/overview").status_code == 404
+
+
+def test_delete_site_cascades_pages_and_crawls(client, sample_site: str) -> None:
+    site_id = _create(client, sample_site).json()["id"]
+    crawl_id = client.post(
+        f"/api/v1/sites/{site_id}/crawl", json={"max_depth": 1}
+    ).json()["id"]
+    with session_scope() as session:
+        assert claim_next_site_crawl(session) == crawl_id
+    asyncio.run(SiteCrawlRunner(get_settings()).execute(crawl_id))
+
+    deleted = client.delete(f"/api/v1/sites/{site_id}")
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert client.get(f"/api/v1/sites/{site_id}").status_code == 404
+
+    with session_scope() as session:
+        pages = session.scalar(
+            select(func.count()).select_from(SitePage).where(SitePage.site_id == site_id)
+        )
+        crawls = session.scalar(
+            select(func.count()).select_from(SiteCrawl).where(SiteCrawl.site_id == site_id)
+        )
+        assert pages == 0
+        assert crawls == 0
+
+
+def test_delete_site_conflicts_with_running_crawl(client, sample_site: str) -> None:
+    site_id = _create(client, sample_site).json()["id"]
+    client.post(f"/api/v1/sites/{site_id}/crawl", json={})
+
+    response = client.delete(f"/api/v1/sites/{site_id}")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CRAWL_ALREADY_RUNNING"
+    assert client.get(f"/api/v1/sites/{site_id}").status_code == 200
+
+    assert client.delete("/api/v1/sites/missing").status_code == 404

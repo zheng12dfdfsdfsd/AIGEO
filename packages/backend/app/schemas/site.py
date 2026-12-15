@@ -1,4 +1,4 @@
-"""站点与页面清单接口模型（与 contracts/openapi.yaml 1.5.0 一一对应）。"""
+"""站点与页面清单接口模型（与 contracts/openapi.yaml 1.5.1 一一对应）。"""
 
 from __future__ import annotations
 

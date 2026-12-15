@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -22,9 +22,9 @@ from app.crawler.fetcher import PageFetcher
 from app.crawler.netguard import ensure_public_host
 from app.db.models import Audit
 from app.db.session import session_scope
-from app.geo.optimize import optimize_markdown
 from app.rewrites.export import export_content
 from app.rewrites.extract import html_to_markdown
+from app.rewrites.generate import generate_rewrite
 from app.rewrites.models import Rewrite, RewritePublication
 from app.schemas.rewrite import (
     ALL_REWRITE_METHODS,
@@ -39,9 +39,6 @@ from app.schemas.rewrite import (
     RewriteSummary,
 )
 from app.sites.models import Site
-
-_PUBLISH_LOCKS: dict[str, threading.Lock] = {}
-_PUBLISH_LOCKS_GUARD = threading.Lock()
 
 
 class RewriteNotFound(LookupError):
@@ -65,17 +62,16 @@ class RewriteNotReviewable(RuntimeError):
     pass
 
 
+class PublishInProgress(RuntimeError):
+    """并发发布已被其他进程抢占。"""
+
+
 class PublishTargetRequired(ValueError):
     pass
 
 
 class PublishPathEscape(ValueError):
     pass
-
-
-def _publish_lock(rewrite_id: str) -> threading.Lock:
-    with _PUBLISH_LOCKS_GUARD:
-        return _PUBLISH_LOCKS.setdefault(rewrite_id, threading.Lock())
 
 
 def _now() -> datetime:
@@ -91,6 +87,7 @@ def serialize_summary(rewrite: Rewrite) -> RewriteSummary:
         site_id=rewrite.site_id,
         status=rewrite.status,
         methods=list(rewrite.methods or []),
+        engine=rewrite.engine,
         created_at=as_utc(rewrite.created_at),
         updated_at=as_utc(rewrite.updated_at),
     )
@@ -201,30 +198,12 @@ async def create_rewrite(
         source_url = _resolve_source_url(session, settings, payload)
 
     text, final_url, title = await _download_markdown(source_url, settings)
-    plan = optimize_markdown(text, base_url=final_url, default_title=title)
+    outcome = await generate_rewrite(text, base_url=final_url, default_title=title)
     methods = (
         list(ALL_REWRITE_METHODS)
         if payload.methods is None
         else [item for item in payload.methods]
     )
-    deltas = [
-        RewriteRuleDelta(
-            rule_id=item.rule_id,
-            rule_name=item.label,
-            before=item.before,
-            after=item.after,
-            delta=item.delta,
-        ).model_dump()
-        for item in plan.comparison.per_rule
-    ]
-    rescore = RewriteRescore(
-        before_score=plan.comparison.final_before,
-        after_score=plan.comparison.final_after,
-        delta=plan.comparison.final_delta,
-        before_grade=plan.before.grade,
-        after_grade=plan.after.grade,
-        rules_version=plan.before.rules_version,
-    ).model_dump()
     with session_scope() as session:
         rewrite = Rewrite(
             id=str(uuid.uuid4()),
@@ -234,11 +213,14 @@ async def create_rewrite(
             page_url=redact_url(final_url),
             status="draft",
             methods=methods,
+            engine=outcome.engine,
+            llm_model=outcome.llm_model,
+            llm_elapsed_ms=outcome.llm_elapsed_ms,
             original_text=text,
-            rewritten_text=redact_text(plan.rewritten),
-            diff=redact_text(plan.diff),
-            rule_deltas=deltas,
-            rescore=rescore,
+            rewritten_text=redact_text(outcome.rewritten_text),
+            diff=redact_text(outcome.diff),
+            rule_deltas=list(outcome.rule_deltas),
+            rescore=outcome.rescore,
         )
         session.add(rewrite)
         session.flush()
@@ -252,6 +234,8 @@ def review_rewrite(
     rewrite = get_rewrite(session, rewrite_id)
     if rewrite.status == "published":
         raise RewriteNotReviewable("已发布的改写不可再变更评审结论")
+    if rewrite.publish_claimed_at is not None:
+        raise RewriteNotReviewable("该改写正在发布，暂不可变更评审结论")
     rewrite.status = status
     rewrite.note = redact_text(note) if note else None
     rewrite.reviewed_at = _now()
@@ -325,35 +309,84 @@ async def publish_rewrite(
     rewrite_id: str,
     payload: RewritePublishRequest,
 ) -> RewritePublishResult:
-    lock = _publish_lock(rewrite_id)
-    await asyncio.to_thread(lock.acquire)
+    # 先做状态校验：未采纳/不存在优先于目标参数校验返回，保持 1.5.0 语义。
+    with session_scope() as session:
+        existing = session.get(Rewrite, rewrite_id)
+        if existing is None:
+            raise RewriteNotFound(f"改写不存在：{rewrite_id}")
+        if existing.status != "adopted":
+            raise RewriteNotReviewable("只有已采纳的改写可以发布")
+
+    # 参数级校验，避免无效请求占用发布名额。
+    webhook_url: str | None = None
+    if payload.method == "webhook":
+        if not (payload.webhook_url or "").strip():
+            raise PublishTargetRequired("method=webhook 时必须提供 webhook_url")
+        try:
+            webhook_url = normalize_url(payload.webhook_url or "").url
+        except InvalidUrlError as exc:
+            raise PublishTargetRequired(f"webhook 地址不合法：{exc.message}") from exc
+    elif not (payload.file_path or "").strip():
+        raise PublishTargetRequired("method=file_export 时必须提供 file_path")
+
+    now = _now()
+    claimed = False
     try:
         with session_scope() as session:
-            rewrite = get_rewrite(session, rewrite_id)
-            if rewrite.status != "adopted":
-                raise RewriteNotReviewable("只有已采纳的改写可以发布")
-            text = redact_text(rewrite.rewritten_text)
-            diff = redact_text(rewrite.diff)
-            page_url = redact_url(rewrite.page_url) if rewrite.page_url else None
-            methods = list(rewrite.methods or [])
+            stale_before = now - timedelta(seconds=settings.publish_claim_stale_seconds)
+            session.execute(
+                update(Rewrite)
+                .where(
+                    Rewrite.publish_claimed_at.is_not(None),
+                    Rewrite.publish_claimed_at < stale_before,
+                )
+                .values(publish_claimed_at=None)
+            )
+            result = session.execute(
+                update(Rewrite)
+                .where(
+                    Rewrite.id == rewrite_id,
+                    Rewrite.status == "adopted",
+                    Rewrite.publish_claimed_at.is_(None),
+                )
+                .values(publish_claimed_at=now)
+            )
+            claimed = result.rowcount == 1
+            if claimed:
+                rewrite = get_rewrite(session, rewrite_id)
+                text = redact_text(rewrite.rewritten_text)
+                diff = redact_text(rewrite.diff)
+                page_url = redact_url(rewrite.page_url) if rewrite.page_url else None
+                methods = list(rewrite.methods or [])
+            else:
+                rewrite = session.get(Rewrite, rewrite_id)
+                if rewrite is None:
+                    raise RewriteNotFound(f"改写不存在：{rewrite_id}")
+                if rewrite.publish_claimed_at is not None:
+                    raise PublishInProgress("该改写正在由其他进程发布")
+    except OperationalError as exc:
+        if "locked" in str(exc).lower():
+            raise PublishInProgress("该改写正在由其他进程发布") from exc
+        raise
 
-        http_status: int | None = None
-        artifact_path: str | None = None
-        error_code: str | None = None
-        error_message: str | None = None
-        target = ""
+    if not claimed:
+        raise RewriteNotReviewable("只有已采纳的改写可以发布")
 
+    http_status: int | None = None
+    artifact_path: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    target = ""
+    status = "failed"
+    published_at = now
+
+    try:
         if payload.method == "webhook":
-            if not (payload.webhook_url or "").strip():
-                raise PublishTargetRequired("method=webhook 时必须提供 webhook_url")
-            try:
-                normalized = normalize_url(payload.webhook_url or "")
-            except InvalidUrlError as exc:
-                raise PublishTargetRequired(f"webhook 地址不合法：{exc.message}") from exc
-            target = redact_url(normalized.url)
+            assert webhook_url is not None
+            target = redact_url(webhook_url)
             http_status, error_code, error_message = await _publish_webhook(
                 settings,
-                normalized.url,
+                webhook_url,
                 {
                     "rewrite_id": rewrite_id,
                     "page_url": page_url,
@@ -365,8 +398,6 @@ async def publish_rewrite(
             )
         else:
             raw_path = (payload.file_path or "").strip()
-            if not raw_path:
-                raise PublishTargetRequired("method=file_export 时必须提供 file_path")
             try:
                 resolved = _resolve_publish_path(settings, raw_path)
             except OSError as exc:
@@ -380,14 +411,14 @@ async def publish_rewrite(
                 except OSError as exc:
                     error_code = "FILE_WRITE_FAILED"
                     error_message = f"写入发布文件失败：{exc.__class__.__name__}"
+
         status = "succeeded" if error_code is None else "failed"
         published_at = _now()
         with session_scope() as session:
-            rewrite = get_rewrite(session, rewrite_id)
             session.add(
                 RewritePublication(
                     id=str(uuid.uuid4()),
-                    rewrite_id=rewrite.id,
+                    rewrite_id=rewrite_id,
                     method=payload.method,
                     target=target,
                     status=status,
@@ -398,20 +429,33 @@ async def publish_rewrite(
                 )
             )
             if status == "succeeded":
-                rewrite.status = "published"
-                rewrite.published_at = published_at
-            session.flush()
+                session.execute(
+                    update(Rewrite)
+                    .where(Rewrite.id == rewrite_id, Rewrite.status == "adopted")
+                    .values(status="published", published_at=published_at)
+                )
+            session.execute(
+                update(Rewrite)
+                .where(Rewrite.id == rewrite_id)
+                .values(publish_claimed_at=None)
+            )
+    except Exception:
+        with session_scope() as session:
+            session.execute(
+                update(Rewrite)
+                .where(Rewrite.id == rewrite_id)
+                .values(publish_claimed_at=None)
+            )
+        raise
 
-        return RewritePublishResult(
-            rewrite_id=rewrite_id,
-            method=payload.method,
-            status=status,
-            target=target,
-            http_status=http_status,
-            artifact_path=artifact_path,
-            error_code=error_code,
-            error_message=redact_text(error_message) if error_message else None,
-            published_at=published_at,
-        )
-    finally:
-        lock.release()
+    return RewritePublishResult(
+        rewrite_id=rewrite_id,
+        method=payload.method,
+        status=status,
+        target=target,
+        http_status=http_status,
+        artifact_path=artifact_path,
+        error_code=error_code,
+        error_message=redact_text(error_message) if error_message else None,
+        published_at=published_at,
+    )

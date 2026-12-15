@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # 改写发布：文件导出只允许写入白名单目录；webhook 有独立超时。
     publish_allowed_dir: str = "./data/published"
     publish_webhook_timeout_seconds: float = Field(default=10.0, gt=0)
+    # 发布条件更新的超时回收：进程崩溃后占位超过该时长自动释放。
+    publish_claim_stale_seconds: int = Field(default=600, gt=0)
 
     # 索引提交：各引擎凭据只从环境变量读取，未配置时接口返回 409 且不落库。
     indexnow_api_key: str = ""
@@ -75,6 +77,9 @@ class Settings(BaseSettings):
 
     # 站点级爬取：running 超过该时长未更新视为 Worker 崩溃，标记失败释放并发名额。
     site_crawl_stale_seconds: int = Field(default=3600, gt=0)
+
+    # 密钥轮换 running 占位超过该时长视为进程崩溃，可被下一次轮换回收。
+    seal_rotation_stale_seconds: int = Field(default=600, gt=0)
 
     # 变化告警阈值：诊断分数绝对变化、可见性比例指标变化、平均排名变化。
     alerting_enabled: bool = True

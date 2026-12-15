@@ -6,6 +6,10 @@ import json
 
 from app.api.routes import rewrites as rewrite_routes
 from app.config import get_settings
+from app.db.session import session_scope
+from app.platforms.base import PlatformAnswer
+from app.rewrites import generate as generate_module
+from app.rewrites.models import Rewrite
 
 
 def _create_rewrite(client, page_url: str, **overrides):
@@ -19,6 +23,7 @@ def test_rewrite_create_detail_and_list(client, sample_site: str) -> None:
     body = created.json()
     assert body["source_type"] == "page"
     assert body["status"] == "draft"
+    assert body["engine"] == "extraction"
     assert len(body["methods"]) == 9
     assert len(body["original_text"]) > 100
     assert "GEO" in body["original_text"]
@@ -247,3 +252,144 @@ def test_rewrite_source_url_redaction(client, sample_site: str) -> None:
     body = response.json()
     assert "SIGNED_SITE_OK" not in json.dumps(body, ensure_ascii=False)
     assert "REDACTED" in body["page_url"]
+
+
+class _FakePlatform:
+    name = "fake"
+    model = "fake-model"
+    base_url = "https://fake.example/v1"
+    available = True
+
+    def __init__(self, builder, *, degraded: bool = False, latency_ms: int = 12):
+        self._builder = builder
+        self._degraded = degraded
+        self._latency_ms = latency_ms
+        self.system_prompt = ""
+
+    async def ask(self, question: str, system_prompt: str | None = None) -> PlatformAnswer:
+        self.system_prompt = system_prompt or ""
+        return PlatformAnswer(
+            platform=self.name,
+            model=self.model,
+            mode="external",
+            answer=self._builder(question),
+            degraded=self._degraded,
+            reason="timeout" if self._degraded else None,
+            latency_ms=self._latency_ms,
+        )
+
+
+class _TimeoutPlatform(_FakePlatform):
+    async def ask(self, question: str, system_prompt: str | None = None) -> PlatformAnswer:
+        raise TimeoutError("upstream timeout")
+
+
+class _UnavailablePlatform:
+    name = "local"
+    model = None
+    available = False
+
+
+def _install_fake_platform(monkeypatch, platform) -> object:
+    monkeypatch.setattr(generate_module, "platform_from_env", lambda: platform)
+    return platform
+
+
+def test_rewrite_without_key_uses_extraction(client, monkeypatch, sample_site: str) -> None:
+    _install_fake_platform(monkeypatch, _UnavailablePlatform())
+    body = _create_rewrite(client, f"{sample_site}/article").json()
+    assert body["engine"] == "extraction"
+    assert body["rewritten_text"]
+    with session_scope() as session:
+        record = session.get(Rewrite, body["id"])
+        assert record is not None
+        assert record.engine == "extraction"
+        assert record.llm_model is None
+        assert record.llm_elapsed_ms is None
+
+
+def test_rewrite_llm_timeout_falls_back(client, monkeypatch, sample_site: str) -> None:
+    _install_fake_platform(monkeypatch, _TimeoutPlatform(lambda prompt: ""))
+    body = _create_rewrite(client, f"{sample_site}/article").json()
+    assert body["engine"] == "extraction"
+    assert body["rewritten_text"]
+    with session_scope() as session:
+        record = session.get(Rewrite, body["id"])
+        assert record is not None
+        assert record.engine == "extraction"
+        assert record.llm_model == "fake-model"
+        assert record.llm_elapsed_ms is None
+
+
+def test_rewrite_llm_success(client, monkeypatch, sample_site: str) -> None:
+    platform = _install_fake_platform(
+        monkeypatch,
+        _FakePlatform(
+            lambda prompt: prompt.split("\n\n", 1)[1]
+            + "\n\n## 小结\n\n本文只使用原文已有事实，不新增数据与引用。"
+        ),
+    )
+    response = _create_rewrite(client, f"{sample_site}/article")
+    assert response.status_code == 201
+    body = response.json()
+    assert body["engine"] == "llm"
+    assert "本文只使用原文已有事实" in body["rewritten_text"]
+    assert "严禁新增任何数字" in platform.system_prompt
+    # 不把 prompt 全文写入任何返回字段。
+    assert "请按系统规则重写" not in body["original_text"]
+    assert "请按系统规则重写" not in body["rewritten_text"]
+
+    with session_scope() as session:
+        record = session.get(Rewrite, body["id"])
+        assert record is not None
+        assert record.engine == "llm"
+        assert record.llm_model == "fake-model"
+        assert record.llm_elapsed_ms == 12
+
+
+def test_rewrite_llm_degraded_falls_back(client, monkeypatch, sample_site: str) -> None:
+    _install_fake_platform(
+        monkeypatch,
+        _FakePlatform(lambda prompt: "", degraded=True, latency_ms=9),
+    )
+    body = _create_rewrite(client, f"{sample_site}/article").json()
+    assert body["engine"] == "extraction"
+    assert body["rewritten_text"]
+    assert body["rule_deltas"]
+
+    with session_scope() as session:
+        record = session.get(Rewrite, body["id"])
+        assert record is not None
+        assert record.engine == "extraction"
+        assert record.llm_model == "fake-model"
+        assert record.llm_elapsed_ms == 9
+
+
+def test_rewrite_llm_fabricated_number_falls_back(
+    client, monkeypatch, sample_site: str
+) -> None:
+    _install_fake_platform(
+        monkeypatch,
+        _FakePlatform(
+            lambda prompt: prompt.split("\n\n", 1)[1] + "\n\n效率提升了 987654%。"
+        ),
+    )
+    body = _create_rewrite(client, f"{sample_site}/article").json()
+    assert body["engine"] == "extraction"
+    assert "987654" not in body["rewritten_text"]
+    assert "987654" not in body["diff"]
+
+
+def test_rewrite_llm_fabricated_citation_falls_back(
+    client, monkeypatch, sample_site: str
+) -> None:
+    _install_fake_platform(
+        monkeypatch,
+        _FakePlatform(
+            lambda prompt: prompt.split("\n\n", 1)[1]
+            + "\n\n详见 https://fabricated.example/report 。"
+        ),
+    )
+    body = _create_rewrite(client, f"{sample_site}/article").json()
+    assert body["engine"] == "extraction"
+    assert "fabricated.example" not in body["rewritten_text"]
