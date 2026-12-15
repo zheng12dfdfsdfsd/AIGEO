@@ -15,6 +15,7 @@ from app.api.routes import (
     admin,
     audits,
     batches,
+    contract_placeholders,
     indexing,
     metrics,
     rewrites,
@@ -86,6 +87,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(artifacts_router.router, prefix=settings.api_prefix)
     app.include_router(rewrites.router, prefix=settings.api_prefix)
     app.include_router(admin.router, prefix=settings.api_prefix)
+    # 1.7.0 契约占位：只保证 operation 集合与契约一致，业务实现后逐条替换
+    app.include_router(contract_placeholders.router, prefix=settings.api_prefix)
     return app
 
 

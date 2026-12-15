@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from typing import get_args
 
 import pytest
 import yaml
@@ -10,7 +11,20 @@ from openapi_spec_validator import validate
 from app.alerts import schemas as alerts
 from app.main import app as fastapi_app
 from app.measurement import schemas as measurement
-from app.schemas import admin, artifact, batch, indexing, metrics, rewrite, schedule, site
+from app.schemas import (
+    admin,
+    answer_page,
+    artifact,
+    batch,
+    citation,
+    crawler_access,
+    index_status,
+    indexing,
+    metrics,
+    rewrite,
+    schedule,
+    site,
+)
 from app.schemas import alert_channel as channels
 from app.schemas import audit as models
 
@@ -169,6 +183,37 @@ def _properties(spec: dict, name: str) -> set[str]:
         (admin.UrlSealRotateRequest, "UrlSealRotateRequest"),
         (admin.UrlSealRotateError, "UrlSealRotateError"),
         (admin.UrlSealRotateResponse, "UrlSealRotateResponse"),
+        # 1.7.0 答案页
+        (answer_page.AnswerPageSource, "AnswerPageSource"),
+        (answer_page.AnswerPageKeyPoint, "AnswerPageKeyPoint"),
+        (answer_page.AnswerPageEvidence, "AnswerPageEvidence"),
+        (answer_page.AnswerPageFaqItem, "AnswerPageFaqItem"),
+        (answer_page.AnswerPageCreateRequest, "AnswerPageCreateRequest"),
+        (answer_page.AnswerPageStatusUpdateRequest, "AnswerPageStatusUpdateRequest"),
+        (answer_page.AnswerPageSummary, "AnswerPageSummary"),
+        (answer_page.AnswerPageDetail, "AnswerPageDetail"),
+        (answer_page.AnswerPageListResponse, "AnswerPageListResponse"),
+        (answer_page.AnswerPagePublishResponse, "AnswerPagePublishResponse"),
+        # 1.7.0 AI 爬虫可达性
+        (crawler_access.CrawlerAccessibilityRequest, "CrawlerAccessibilityRequest"),
+        (crawler_access.CrawlerAccessibilityResult, "CrawlerAccessibilityResult"),
+        (crawler_access.CrawlerAccessibilityReport, "CrawlerAccessibilityReport"),
+        # 1.7.0 索引状态
+        (index_status.IndexStatusQueryRequest, "IndexStatusQueryRequest"),
+        (index_status.IndexStatusResult, "IndexStatusResult"),
+        (index_status.IndexStatusQueryResponse, "IndexStatusQueryResponse"),
+        (index_status.IndexStatusQuerySummary, "IndexStatusQuerySummary"),
+        (index_status.IndexStatusQueryListResponse, "IndexStatusQueryListResponse"),
+        (index_status.IndexStatusEngineInfo, "IndexStatusEngineInfo"),
+        (index_status.IndexStatusEngineListResponse, "IndexStatusEngineListResponse"),
+        # 1.7.0 引用归因与前后对照
+        (citation.CitationAttributionItem, "CitationAttributionItem"),
+        (citation.SnapshotCitationAttributionResponse, "SnapshotCitationAttributionResponse"),
+        (citation.CitationSourceBucket, "CitationSourceBucket"),
+        (citation.QuestionSetCitationSourcesResponse, "QuestionSetCitationSourcesResponse"),
+        (citation.ImpactWindow, "ImpactWindow"),
+        (citation.AnswerPageImpactItem, "AnswerPageImpactItem"),
+        (citation.AnswerPageImpactResponse, "AnswerPageImpactResponse"),
     ],
 )
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:
@@ -177,11 +222,11 @@ def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:
 
 
 def test_contract_version_and_paths(spec: dict) -> None:
-    """1.6.0 只新增：版本、路径集合与新增端点必须齐全。"""
+    """1.7.0 只新增：版本、路径集合与新增端点必须齐全。"""
     validate(spec)
-    assert spec["info"]["version"] == "1.6.0"
+    assert spec["info"]["version"] == "1.7.0"
     paths = set(spec["paths"])
-    assert len(paths) == 54, f"路径数应为 54，实际 {len(paths)}"
+    assert len(paths) == 63, f"路径数应为 63，实际 {len(paths)}"
     assert {
         "/api/v1/alert-channels",
         "/api/v1/alert-channels/{channelId}",
@@ -193,6 +238,18 @@ def test_contract_version_and_paths(spec: dict) -> None:
         "/api/v1/artifacts/{artifactId}/download",
         "/api/v1/measurement/question-sets/{questionSetId}/trend",
         "/api/v1/indexing/artifacts/download",
+    } <= paths
+    # 1.7.0 四条硬链路的端点必须齐全。
+    assert {
+        "/api/v1/sites/{siteId}/answer-pages",
+        "/api/v1/answer-pages/{answerPageId}",
+        "/api/v1/answer-pages/{answerPageId}/publish",
+        "/api/v1/sites/{siteId}/crawler-accessibility",
+        "/api/v1/indexing/status-queries",
+        "/api/v1/indexing/status-engines",
+        "/api/v1/measurement/snapshots/{snapshotId}/citations",
+        "/api/v1/measurement/question-sets/{questionSetId}/citation-sources",
+        "/api/v1/measurement/question-sets/{questionSetId}/answer-page-impact",
     } <= paths
     # 既有路径保持不变（只增不改）。
     assert {
@@ -217,7 +274,39 @@ def test_contract_error_codes(spec: dict) -> None:
         "ARTIFACT_NOT_FOUND",
         "ARTIFACT_NOT_READY",
         "STATIC_GENERATION_FAILED",
+        # 1.7.0：答案页 / 爬虫可达性 / 索引状态 / 契约占位
+        "ANSWER_PAGE_NOT_FOUND",
+        "ANSWER_PAGE_QUESTION_INVALID",
+        "ANSWER_PAGE_SOURCE_REQUIRED",
+        "ANSWER_PAGE_GENERATION_FAILED",
+        "ANSWER_PAGE_NOT_PUBLISHABLE",
+        "ANSWER_PAGE_NOT_PUBLISHED",
+        "CRAWLER_CHECK_NOT_FOUND",
+        "INDEX_STATUS_ENGINE_NOT_CONFIGURED",
+        "INDEX_STATUS_UNAVAILABLE",
+        "NOT_IMPLEMENTED",
     } <= codes
+
+
+@pytest.mark.parametrize(
+    ("alias", "schema_name"),
+    [
+        (answer_page.AnswerPageStatus, "AnswerPageStatus"),
+        (answer_page.AnswerPageEngine, "AnswerPageEngine"),
+        (crawler_access.CrawlerBot, "CrawlerBot"),
+        (crawler_access.CrawlerRobotsDecision, "CrawlerRobotsDecision"),
+        (crawler_access.CrawlerRobotsFileStatus, "CrawlerRobotsFileStatus"),
+        (index_status.IndexStatusEngine, "IndexStatusEngine"),
+        (index_status.IndexStatusValue, "IndexStatusValue"),
+        (citation.CitationSourceType, "CitationSourceType"),
+        (citation.ImpactSignificance, "ImpactSignificance"),
+        (citation.ImpactSignificanceReason, "ImpactSignificanceReason"),
+    ],
+)
+def test_citation_loop_enums_match_contract(spec: dict, alias, schema_name: str) -> None:
+    """枚举顺序与取值必须与契约一致：前后端与算法按同一套取值判断。"""
+    validate(spec)
+    assert list(get_args(alias)) == spec["components"]["schemas"][schema_name]["enum"]
 
 
 def test_contract_measurement_platforms(spec: dict) -> None:

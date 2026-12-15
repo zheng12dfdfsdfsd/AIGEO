@@ -199,9 +199,53 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert "uq_static_artifacts_site_version" in {
         constraint["name"] for constraint in inspector.get_unique_constraints("static_artifacts")
     }
+    # 0011：答案页、AI 爬虫可达性检查与索引状态查询。
+    assert {
+        "site_id",
+        "question_set_id",
+        "question_id",
+        "question",
+        "slug",
+        "path",
+        "status",
+        "engine",
+        "answer",
+        "key_points",
+        "evidences",
+        "sources",
+        "faq",
+        "json_ld",
+        "published_at",
+        "published_url",
+        "last_generated_at",
+    } <= {column["name"] for column in inspector.get_columns("answer_pages")}
+    assert "uq_answer_pages_site_slug" in {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("answer_pages")
+    }
+    assert {
+        "site_id",
+        "robots_url",
+        "robots_status",
+        "sample_urls",
+        "bots",
+        "results",
+        "allowed_count",
+        "blocked_count",
+        "js_only_count",
+        "checked_at",
+    } <= {column["name"] for column in inspector.get_columns("crawler_accessibility_checks")}
+    assert {
+        "site_id",
+        "engines",
+        "configured_engines",
+        "urls",
+        "results",
+        "checked_at",
+    } <= {column["name"] for column in inspector.get_columns("index_status_queries")}
     with create_engine(url).connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
-            "20261215_0010"
+            "20261215_0011"
         )
 
 
@@ -436,8 +480,9 @@ def test_platform_v2_migration_upgrade_and_downgrade(tmp_path) -> None:
     before_tables = set(inspect(engine).get_table_names())
     assert "alert_channels" not in before_tables
 
-    command.upgrade(config, "head")
-    command.upgrade(config, "head")
+    # 本用例锁定 0010 自身的行为，避免被后续 revision 的 head 变化影响。
+    command.upgrade(config, "20261215_0010")
+    command.upgrade(config, "20261215_0010")
     inspector = inspect(engine)
     assert {
         "alert_channels",
@@ -461,4 +506,55 @@ def test_platform_v2_migration_upgrade_and_downgrade(tmp_path) -> None:
     with engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
             "20261215_0009"
+        )
+
+
+def test_citation_loop_migration_upgrade_and_downgrade(tmp_path) -> None:
+    """0011 只增结构：空库直接到 head、重复执行幂等、回滚到 0010 完全撤销。"""
+    url = f"sqlite:///{tmp_path / 'citation-loop.db'}"
+    config = _alembic_config(url)
+    command.upgrade(config, "20261215_0010")
+    engine = create_engine(url)
+    before_tables = set(inspect(engine).get_table_names())
+    assert "answer_pages" not in before_tables
+    assert "crawler_accessibility_checks" not in before_tables
+    assert "index_status_queries" not in before_tables
+
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")  # 幂等：重复执行不报错
+    inspector = inspect(engine)
+    assert {
+        "answer_pages",
+        "crawler_accessibility_checks",
+        "index_status_queries",
+    } <= set(inspector.get_table_names())
+    assert {
+        "ix_answer_pages_site_status",
+        "ix_answer_pages_set_question",
+        "ix_answer_pages_published_at",
+    } <= {index["name"] for index in inspector.get_indexes("answer_pages")}
+    assert {
+        "ix_crawler_checks_site_created",
+        "ix_crawler_checks_checked_at",
+    } <= {
+        index["name"] for index in inspector.get_indexes("crawler_accessibility_checks")
+    }
+    assert {
+        "ix_index_status_site_created",
+        "ix_index_status_checked_at",
+    } <= {index["name"] for index in inspector.get_indexes("index_status_queries")}
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "20261215_0011"
+        )
+
+    command.downgrade(config, "20261215_0010")
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    assert "answer_pages" not in tables
+    assert "crawler_accessibility_checks" not in tables
+    assert "index_status_queries" not in tables
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "20261215_0010"
         )

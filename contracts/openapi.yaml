@@ -1,9 +1,38 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.6.0
+  version: 1.7.0
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.7.0 变更（feat/citation-loop，仅新增，向后兼容；本版本只冻结契约与数据模型，
+    新 operation 一律返回 501 `NOT_IMPLEMENTED` 占位，业务由后端按契约实现）：
+    - 答案页（核心）：新增 `POST/GET /sites/{siteId}/answer-pages`、`GET/PATCH /answer-pages/{answerPageId}`、
+      `POST /answer-pages/{answerPageId}/publish`；以问题集单个问题为单位，从站点已抓取页面抽取
+      「一句话答案 + 支撑要点 + 数据/引语 + 站内出处（URL + 原文片段）」，附 Article/FAQPage
+      JSON-LD 与明确更新时间；`engine` 沿用 `extraction` / `llm` 双引擎与事实越界护栏；
+      状态 `draft` / `published`，发布后进入静态产物、sitemap 与 llms.txt；
+    - AI 爬虫可达性：新增 `POST/GET /sites/{siteId}/crawler-accessibility`，按固定 UA 集合
+      （GPTBot、OAI-SearchBot、PerplexityBot、ClaudeBot、Google-Extended、Bingbot、Bytespider）
+      逐 UA 检查 robots 规则与实际抓取，返回放行/拒绝、HTTP 状态、正文长度与 JS-only 判定，
+      可对本地站点离线执行；
+    - 索引状态（不是提交回执）：新增 `POST/GET /indexing/status-queries`、
+      `GET /indexing/status-engines`；按引擎查询页面是否真的被索引，Google/Bing/Baidu
+      各自的凭据要求由 `status-engines` 明示；无凭据返回 409 `INDEX_STATUS_ENGINE_NOT_CONFIGURED`，
+      **不伪造 indexed/not_indexed**；
+    - 引用归因与前后对照：新增 `GET /measurement/snapshots/{snapshotId}/citations`、
+      `GET /measurement/question-sets/{questionSetId}/citation-sources`、
+      `GET /measurement/question-sets/{questionSetId}/answer-page-impact`；在已存测量回答的
+      `citations` 上标注来源类型（本站/第三方）、域名与是否命中目标页面，按问题集输出引用源分布，
+      并按答案页发布时间切分输出发布前后的提及率/引用率对照与样本数，样本不足显式 `not_significant`；
+    - 新增错误码：`ANSWER_PAGE_NOT_FOUND` / `ANSWER_PAGE_QUESTION_INVALID` /
+      `ANSWER_PAGE_SOURCE_REQUIRED` / `ANSWER_PAGE_GENERATION_FAILED` /
+      `ANSWER_PAGE_NOT_PUBLISHABLE` / `ANSWER_PAGE_NOT_PUBLISHED` / `CRAWLER_CHECK_NOT_FOUND` /
+      `INDEX_STATUS_ENGINE_NOT_CONFIGURED` / `INDEX_STATUS_UNAVAILABLE` / `NOT_IMPLEMENTED`；
+    - 新增表：`answer_pages` / `crawler_accessibility_checks` / `index_status_queries`
+      （迁移 `20261215_0011`）；引用归因与前后对照由既有 `measurement_answers`、
+      `site_pages`、`answer_pages` 派生，不新建引用表，也不额外调用平台；
+    - 既有 54 个路径的字段与语义未改动，本版本没有给任何既有 schema 增加字段。
 
     1.6.0 变更（feat/platform-v2，仅新增，向后兼容）：
     - 整站递归爬取：`SiteCrawlRequest` 增加 `mode`（shallow/full）、`respect_sitemap`、
@@ -142,6 +171,10 @@ tags:
     description: 改写生成、采纳/拒绝、导出与发布
   - name: admin
     description: 运维操作（URL 密封密钥轮换）
+  - name: answer-pages
+    description: 答案页（按问题生成可被 AI 平台引用的站内答案页，含 JSON-LD、sitemap 与 llms.txt 收录）
+  - name: crawler-accessibility
+    description: AI 爬虫可达性检查（按 UA 集合检查 robots 规则与实际抓取结果）
 
 paths:
   /api/v1/health/live:
@@ -2172,6 +2205,531 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/sites/{siteId}/answer-pages:
+    post:
+      tags: [answer-pages]
+      operationId: createAnswerPage
+      summary: 按问题集单个问题生成答案页（draft）
+      description: |
+        从该站点**已抓取页面**（`site_pages`）中抽取事实，生成一句话答案、支撑要点、
+        数据/引语与站内出处（URL + 原文片段）；附 Article/FAQPage JSON-LD 与明确更新时间。
+
+        - `engine=extraction`：只做站内抽取，事实必须能对应到 `sources[].excerpt`；
+        - `engine=llm`：配置平台 Key 时尝试生成式改写，输出越界（出现站外事实、
+          无法回溯到来源片段）一律回落 `extraction`，与改写链路同一护栏；
+        - 生成结果固定为 `draft`，不会自动进入 sitemap 与 llms.txt；
+        - 站点没有可用已抓取页面或抽取不到任何事实时返回 422 `ANSWER_PAGE_SOURCE_REQUIRED`。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnswerPageCreateRequest"
+      responses:
+        "201":
+          description: 答案页已生成（draft）
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 答案页详情地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPageDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 站点或问题不存在（SITE_NOT_FOUND / QUESTION_SET_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 参数非法或缺少可用来源（ANSWER_PAGE_QUESTION_INVALID / ANSWER_PAGE_SOURCE_REQUIRED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          description: 生成失败（ANSWER_PAGE_GENERATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      tags: [answer-pages]
+      operationId: listAnswerPages
+      summary: 站点答案页列表
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/AnswerPageStatus"
+        - name: question_set_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 答案页列表（按更新时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPageListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/answer-pages/{answerPageId}:
+    get:
+      tags: [answer-pages]
+      operationId: getAnswerPage
+      summary: 答案页详情
+      parameters:
+        - name: answerPageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 答案页详情（含来源片段与 JSON-LD）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPageDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 答案页不存在（ANSWER_PAGE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    patch:
+      tags: [answer-pages]
+      operationId: updateAnswerPage
+      summary: 修改答案页状态（draft / published）
+      description: |
+        只切状态，不重建静态产物。改为 `published` 需要正文与至少一条站内出处，
+        否则 409 `ANSWER_PAGE_NOT_PUBLISHABLE`；要让答案页进入 sitemap 与 llms.txt
+        必须调用 `POST /answer-pages/{answerPageId}/publish`。
+      parameters:
+        - name: answerPageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnswerPageStatusUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的答案页
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPageDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 答案页不存在（ANSWER_PAGE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: 当前内容不允许发布（ANSWER_PAGE_NOT_PUBLISHABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/answer-pages/{answerPageId}/publish:
+    post:
+      tags: [answer-pages]
+      operationId: publishAnswerPage
+      summary: 发布答案页并写入静态产物、sitemap 与 llms.txt
+      description: |
+        发布后答案页进入站点静态产物（Markdown/HTML + JSON-LD），并出现在
+        `sitemap.xml` 与 `llms.txt` 中；响应给出产物版本与是否已写入两份索引文件。
+        正文为空、没有任何站内出处或状态不可发布时返回 409 `ANSWER_PAGE_NOT_PUBLISHABLE`。
+      parameters:
+        - name: answerPageId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 发布结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPagePublishResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 答案页不存在（ANSWER_PAGE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: 内容不满足发布条件（ANSWER_PAGE_NOT_PUBLISHABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/sites/{siteId}/crawler-accessibility:
+    post:
+      tags: [crawler-accessibility]
+      operationId: createCrawlerAccessibilityCheck
+      summary: 按 AI 爬虫 UA 集合检查站点可达性
+      description: |
+        对每个 UA（GPTBot / OAI-SearchBot / PerplexityBot / ClaudeBot / Google-Extended /
+        Bingbot / Bytespider）先用 robots 规则判定，再以该 UA 真实抓取一次，
+        返回放行/拒绝、HTTP 状态、正文长度与 JS-only 判定。
+
+        - 只抓取 `sample_urls`（默认站点首页 + 最近成功抓取的页面，最多 3 条），
+          同源、限速、超时受 `timeout_seconds` 约束，不递归；
+        - 允许内网/回环地址（该检查点用于站点上线前自测本地实例），
+          但只允许目标站点自身的 host，不做跨站请求；
+        - robots 判定为拒绝时不发起抓取，`http_status` 与正文长度为空、`verdict=robots_blocked`；
+        - 结果落库，`GET` 同路径返回最近一次检查，便于回归对比。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CrawlerAccessibilityRequest"
+      responses:
+        "201":
+          description: 检查完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrawlerAccessibilityReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      tags: [crawler-accessibility]
+      operationId: getLatestCrawlerAccessibilityCheck
+      summary: 最近一次 AI 爬虫可达性检查
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 最近一次检查报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrawlerAccessibilityReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 站点不存在或还没有检查记录（SITE_NOT_FOUND / CRAWLER_CHECK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/indexing/status-queries:
+    post:
+      tags: [indexing]
+      operationId: createIndexStatusQuery
+      summary: 按引擎查询页面是否真的被索引
+      description: |
+        这是**索引状态查询**，不是提交回执：提交成功不代表被收录，必须逐引擎确认
+        `indexed` / `not_indexed`。
+
+        - `engines` 省略时只查已配置凭据的引擎；显式指定未配置引擎时，
+          该引擎条目为 `status=not_configured`，**不写 indexed/not_indexed**；
+        - 所有请求引擎都没有凭据时整单返回 409 `INDEX_STATUS_ENGINE_NOT_CONFIGURED`；
+        - 上游查询失败（鉴权过期、配额超限、接口变更）返回条目级 `status=unavailable`
+          与错误码 `INDEX_STATUS_UNAVAILABLE`，绝不回填猜测值；
+        - 凭据要求见 `GET /indexing/status-engines`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexStatusQueryRequest"
+      responses:
+        "201":
+          description: 查询结果（逐引擎逐 URL）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexStatusQueryResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: 请求的引擎全部没有凭据（INDEX_STATUS_ENGINE_NOT_CONFIGURED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    get:
+      tags: [indexing]
+      operationId: listIndexStatusQueries
+      summary: 索引状态查询历史
+      parameters:
+        - name: engine
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/IndexStatusEngine"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: 查询历史（按检查时间倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexStatusQueryListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/indexing/status-engines:
+    get:
+      tags: [indexing]
+      operationId: listIndexStatusEngines
+      summary: 索引状态查询引擎与凭据要求
+      description: |
+        逐引擎给出是否已配置、所需凭据的环境变量名与开通说明，
+        前端据此提示「差什么凭据」，不把未配置显示成 not_indexed。
+      responses:
+        "200":
+          description: 引擎能力列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexStatusEngineListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/measurement/snapshots/{snapshotId}/citations:
+    get:
+      tags: [measurement]
+      operationId: getSnapshotCitations
+      summary: 快照内回答引用归因
+      description: |
+        对快照内每条回答的 `citations` 逐条归因：来源类型（`own_site` 本站 / `third_party` 第三方）、
+        域名、域名是否等于问题集目标域名、是否命中站点已知页面（`site_pages` / 答案页）。
+        只读已存数据，不额外调用平台；`citations` 为空的回答不出现在结果里。
+      parameters:
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 引用归因结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotCitationAttributionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/measurement/question-sets/{questionSetId}/citation-sources:
+    get:
+      tags: [measurement]
+      operationId: getQuestionSetCitationSources
+      summary: 问题集引用源分布
+      description: |
+        按问题集聚合最近一次（可用 `snapshot_ids` 限定）快照的引用来源，
+        输出本站/第三方占比、逐域名引用次数与命中目标页面的次数；
+        口径见 ARCHITECTURE §20.3。
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: snapshot_ids
+          in: query
+          required: false
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+          description: 限定参与统计的快照；为空取最近一次完成的快照
+      responses:
+        "200":
+          description: 引用源分布
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionSetCitationSourcesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /api/v1/measurement/question-sets/{questionSetId}/answer-page-impact:
+    get:
+      tags: [measurement]
+      operationId: getAnswerPageImpact
+      summary: 答案页发布前后的提及率/引用率对照
+      description: |
+        以每个已发布答案页的 `published_at` 为切分点，比较发布前最后一次快照与
+        发布后最近一次快照的 `mention_rate` / `citation_rate`，并给出两组样本数。
+
+        样本门槛：单组回答数 < `min_sample_per_group`（默认 5）或发布后没有任何快照时，
+        `significance=not_significant` 且 `reason` 明示原因（`sample_too_small` /
+        `no_snapshot_after`），**不允许把不足样本说成提升**。
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: min_sample_per_group
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 5
+      responses:
+        "200":
+          description: 发布前后对照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnswerPageImpactResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 该问题集还没有已发布的答案页（ANSWER_PAGE_NOT_PUBLISHED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
 
 components:
   securitySchemes:
@@ -2225,6 +2783,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    NotImplemented:
+      description: |
+        1.7.0 契约冻结阶段该 operation 只有 501 占位实现（error.code = NOT_IMPLEMENTED）。
+        业务实现落地后该响应移除，不改动请求与成功响应契约。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
     ErrorInfo:
@@ -2262,6 +2828,11 @@ components:
         - ALERT_CHANNEL_NOT_FOUND / ALERT_CHANNEL_INVALID / ALERT_DELIVERY_FAILED
         - DELIVERY_TARGET_BLOCKED
         - ARTIFACT_NOT_FOUND / ARTIFACT_NOT_READY / STATIC_GENERATION_FAILED
+        - ANSWER_PAGE_NOT_FOUND / ANSWER_PAGE_QUESTION_INVALID / ANSWER_PAGE_SOURCE_REQUIRED
+        - ANSWER_PAGE_GENERATION_FAILED / ANSWER_PAGE_NOT_PUBLISHABLE / ANSWER_PAGE_NOT_PUBLISHED
+        - CRAWLER_CHECK_NOT_FOUND
+        - INDEX_STATUS_ENGINE_NOT_CONFIGURED / INDEX_STATUS_UNAVAILABLE
+        - NOT_IMPLEMENTED
         - UNAUTHORIZED / RATE_LIMITED
         - NOT_FOUND / HTTP_ERROR
       enum:
@@ -2306,6 +2877,16 @@ components:
         - ARTIFACT_NOT_FOUND
         - ARTIFACT_NOT_READY
         - STATIC_GENERATION_FAILED
+        - ANSWER_PAGE_NOT_FOUND
+        - ANSWER_PAGE_QUESTION_INVALID
+        - ANSWER_PAGE_SOURCE_REQUIRED
+        - ANSWER_PAGE_GENERATION_FAILED
+        - ANSWER_PAGE_NOT_PUBLISHABLE
+        - ANSWER_PAGE_NOT_PUBLISHED
+        - CRAWLER_CHECK_NOT_FOUND
+        - INDEX_STATUS_ENGINE_NOT_CONFIGURED
+        - INDEX_STATUS_UNAVAILABLE
+        - NOT_IMPLEMENTED
         - UNAUTHORIZED
         - RATE_LIMITED
         - NOT_FOUND
@@ -5853,4 +6434,923 @@ components:
           format: date-time
         finished_at:
           type: [string, "null"]
+          format: date-time
+
+    # ------------------------------------------------------------------
+    # 1.7.0 答案页（feat/citation-loop）
+    # ------------------------------------------------------------------
+
+    AnswerPageStatus:
+      type: string
+      enum: [draft, published]
+      description: |
+        draft 只在站内可见；published 表示已经进入静态产物、sitemap 与 llms.txt，
+        可作为引用归因的「发布后」切分点。
+
+    AnswerPageEngine:
+      type: string
+      enum: [extraction, llm]
+      description: |
+        extraction 只做站内抽取；llm 为生成式，未配置 Key、超时、上游失败或输出越界
+        一律回落 extraction，不产生站外事实。
+
+    AnswerPageSource:
+      type: object
+      required: [page_id, url, title, excerpt, fetched_at]
+      properties:
+        page_id:
+          type: string
+          description: 来源页面 ID（site_pages.id）
+        url:
+          type: string
+        title:
+          type: string
+        excerpt:
+          type: string
+          description: 站内原文片段，用于人工核对答案是否越界
+        fetched_at:
+          type: [string, "null"]
+          format: date-time
+
+    AnswerPageKeyPoint:
+      type: object
+      required: [text, source_urls]
+      properties:
+        text:
+          type: string
+        source_urls:
+          type: array
+          items:
+            type: string
+
+    AnswerPageEvidence:
+      type: object
+      required: [kind, text, value, unit, source_url, excerpt]
+      properties:
+        kind:
+          type: string
+          enum: [statistic, quote]
+        text:
+          type: string
+        value:
+          type: [number, "null"]
+          description: statistic 的数值；quote 或无法结构化时为 null
+        unit:
+          type: [string, "null"]
+        source_url:
+          type: string
+        excerpt:
+          type: string
+
+    AnswerPageFaqItem:
+      type: object
+      required: [question, answer]
+      properties:
+        question:
+          type: string
+        answer:
+          type: string
+
+    AnswerPageCreateRequest:
+      type: object
+      required: [question_id]
+      properties:
+        question_id:
+          type: string
+          minLength: 1
+          description: 问题集中的单个问题；必须属于该站点默认问题集或 question_set_id
+        question_set_id:
+          type: [string, "null"]
+          description: 不传时取站点默认问题集
+        title:
+          type: [string, "null"]
+          maxLength: 500
+        slug:
+          type: [string, "null"]
+          maxLength: 200
+          description: 站内路径片段；不传按问题文本生成，同站点唯一
+        engine:
+          $ref: "#/components/schemas/AnswerPageEngine"
+        source_page_ids:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: 限定抽取来源页面；为空表示站点全部已抓取页面
+        max_sources:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 5
+          description: 最多保留几条站内出处
+
+    AnswerPageStatusUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/AnswerPageStatus"
+
+    AnswerPageSummary:
+      type: object
+      required:
+        - id
+        - site_id
+        - question_set_id
+        - question_id
+        - question
+        - title
+        - slug
+        - path
+        - status
+        - engine
+        - published_at
+        - published_url
+        - last_generated_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        question_set_id:
+          type: string
+        question_id:
+          type: [string, "null"]
+        question:
+          type: string
+        title:
+          type: string
+        slug:
+          type: string
+        path:
+          type: string
+          description: 站内相对路径（如 /answers/xxx），发布后写入 sitemap 与 llms.txt
+        status:
+          $ref: "#/components/schemas/AnswerPageStatus"
+        engine:
+          $ref: "#/components/schemas/AnswerPageEngine"
+        published_at:
+          type: [string, "null"]
+          format: date-time
+        published_url:
+          type: [string, "null"]
+        last_generated_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AnswerPageDetail:
+      allOf:
+        - $ref: "#/components/schemas/AnswerPageSummary"
+        - type: object
+          required:
+            - answer
+            - key_points
+            - evidences
+            - sources
+            - faq
+            - json_ld
+            - llm_model
+            - llm_elapsed_ms
+            - error_code
+            - error_message
+          properties:
+            answer:
+              type: string
+              description: 一句话答案
+            key_points:
+              type: array
+              items:
+                $ref: "#/components/schemas/AnswerPageKeyPoint"
+            evidences:
+              type: array
+              items:
+                $ref: "#/components/schemas/AnswerPageEvidence"
+            sources:
+              type: array
+              items:
+                $ref: "#/components/schemas/AnswerPageSource"
+            faq:
+              type: array
+              items:
+                $ref: "#/components/schemas/AnswerPageFaqItem"
+            json_ld:
+              type: array
+              items:
+                $ref: "#/components/schemas/JsonLdBlock"
+              description: 至少包含 Article 与 FAQPage 两类
+            llm_model:
+              type: [string, "null"]
+            llm_elapsed_ms:
+              type: [integer, "null"]
+              minimum: 0
+            error_code:
+              type: [string, "null"]
+            error_message:
+              type: [string, "null"]
+
+    AnswerPageListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnswerPageSummary"
+        total:
+          type: integer
+          minimum: 0
+
+    AnswerPagePublishResponse:
+      type: object
+      required:
+        - answer_page_id
+        - status
+        - published_at
+        - published_url
+        - artifact_id
+        - sitemap_updated
+        - llms_txt_updated
+        - json_ld_types
+      properties:
+        answer_page_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/AnswerPageStatus"
+        published_at:
+          type: string
+          format: date-time
+        published_url:
+          type: string
+        artifact_id:
+          type: [string, "null"]
+          description: 本次重建的静态产物版本；产物生成失败时为 null 且 sitemap/llms 未更新
+        sitemap_updated:
+          type: boolean
+        llms_txt_updated:
+          type: boolean
+        json_ld_types:
+          type: array
+          items:
+            $ref: "#/components/schemas/JsonLdType"
+
+    # ------------------------------------------------------------------
+    # 1.7.0 AI 爬虫可达性（feat/citation-loop）
+    # ------------------------------------------------------------------
+
+    CrawlerBot:
+      type: string
+      enum:
+        - gptbot
+        - oai_searchbot
+        - perplexitybot
+        - claudebot
+        - google_extended
+        - bingbot
+        - bytespider
+      description: |
+        固定的 AI 爬虫 UA 集合：GPTBot / OAI-SearchBot / PerplexityBot / ClaudeBot /
+        Google-Extended / Bingbot / Bytespider。
+
+    CrawlerRobotsDecision:
+      type: string
+      enum: [allowed, disallowed, unavailable, disabled]
+      description: 与诊断链路的 robots 判定同义：unavailable 表示 robots 拉取失败，disabled 表示检查被显式关闭。
+
+    CrawlerRobotsFileStatus:
+      type: string
+      enum: [ok, missing, unavailable]
+
+    CrawlerAccessibilityRequest:
+      type: object
+      properties:
+        sample_urls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+          description: 待检查 URL；为空时取站点首页 + 最近成功抓取的页面（最多 3 条），必须同源
+        bots:
+          type: array
+          items:
+            $ref: "#/components/schemas/CrawlerBot"
+          description: 为空表示检查全部 7 个 UA
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 15
+
+    CrawlerAccessibilityResult:
+      type: object
+      required:
+        - bot
+        - user_agent
+        - url
+        - robots_decision
+        - robots_reason
+        - allowed
+        - http_status
+        - content_bytes
+        - text_bytes
+        - js_only
+        - verdict
+        - error_code
+        - elapsed_ms
+      properties:
+        bot:
+          $ref: "#/components/schemas/CrawlerBot"
+        user_agent:
+          type: string
+          description: 实际发送的完整 UA（含版本号）
+        url:
+          type: string
+        robots_decision:
+          $ref: "#/components/schemas/CrawlerRobotsDecision"
+        robots_reason:
+          type: string
+          description: 命中的 robots 规则原文或判定原因（未命中时为空串）
+        allowed:
+          type: boolean
+          description: robots 放行且实际抓取成功（2xx 且拿到正文）才为 true
+        http_status:
+          type: [integer, "null"]
+          description: robots 拒绝时不发起抓取，为 null
+        content_bytes:
+          type: integer
+          minimum: 0
+          description: 响应体字节数
+        text_bytes:
+          type: integer
+          minimum: 0
+          description: 去标签后的正文有效字符数（UTF-8 字节）
+        js_only:
+          type: boolean
+          description: 正文占比过低且存在脚本骨架时判为 JS-only，AI 爬虫可能读到空正文
+        verdict:
+          type: string
+          enum: [allowed, robots_blocked, http_error, empty_content, js_only]
+        error_code:
+          type: [string, "null"]
+        elapsed_ms:
+          type: integer
+          minimum: 0
+
+    CrawlerAccessibilityReport:
+      type: object
+      required:
+        - id
+        - site_id
+        - robots_url
+        - robots_status
+        - sample_urls
+        - bots
+        - results
+        - allowed_count
+        - blocked_count
+        - js_only_count
+        - checked_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        robots_url:
+          type: string
+        robots_status:
+          $ref: "#/components/schemas/CrawlerRobotsFileStatus"
+        sample_urls:
+          type: array
+          items:
+            type: string
+        bots:
+          type: array
+          items:
+            $ref: "#/components/schemas/CrawlerBot"
+          description: 本次实际检查的 UA
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/CrawlerAccessibilityResult"
+        allowed_count:
+          type: integer
+          minimum: 0
+        blocked_count:
+          type: integer
+          minimum: 0
+        js_only_count:
+          type: integer
+          minimum: 0
+        checked_at:
+          type: string
+          format: date-time
+
+    # ------------------------------------------------------------------
+    # 1.7.0 索引状态（feat/citation-loop）
+    # ------------------------------------------------------------------
+
+    IndexStatusEngine:
+      type: string
+      enum: [google, bing, baidu]
+      description: |
+        索引状态查询引擎。凭据要求见 `IndexStatusEngineInfo.credentials`：
+        Google 走 Search Console URL Inspection API（服务账号 JSON + 站点授权），
+        Bing 走 Webmaster API（API Key），百度走搜索资源平台链接提交/收录查询接口（token）。
+
+    IndexStatusValue:
+      type: string
+      enum: [indexed, not_indexed, not_configured, unavailable]
+      description: |
+        只允许这四种：indexed / not_indexed 来自引擎的真实返回；
+        not_configured 表示缺凭据（不伪造状态）；unavailable 表示上游查询失败。
+
+    IndexStatusQueryRequest:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+        engines:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngine"
+          description: 为空表示只查已配置凭据的引擎
+        site_id:
+          type: [string, "null"]
+          description: 归属站点；传入时只允许查询该站点域名下的 URL
+
+    IndexStatusResult:
+      type: object
+      required:
+        - engine
+        - url
+        - status
+        - checked_at
+        - matched_url
+        - coverage_state
+        - last_crawled_at
+        - error_code
+        - error_message
+      properties:
+        engine:
+          $ref: "#/components/schemas/IndexStatusEngine"
+        url:
+          type: string
+        status:
+          $ref: "#/components/schemas/IndexStatusValue"
+        checked_at:
+          type: string
+          format: date-time
+        matched_url:
+          type: [string, "null"]
+          description: 引擎返回的规范化 URL（Google 为 inspectionResult 的 inspected URL）
+        coverage_state:
+          type: [string, "null"]
+          description: 引擎原始覆盖状态（如 Google coverageState / Bing 索引状态），不改写
+        last_crawled_at:
+          type: [string, "null"]
+          format: date-time
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+
+    IndexStatusQueryResponse:
+      type: object
+      required:
+        - id
+        - site_id
+        - engines
+        - configured_engines
+        - results
+        - checked_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: [string, "null"]
+        engines:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngine"
+        configured_engines:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngine"
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusResult"
+        checked_at:
+          type: string
+          format: date-time
+
+    IndexStatusQuerySummary:
+      type: object
+      required:
+        - id
+        - site_id
+        - engines
+        - configured_engines
+        - result_count
+        - indexed_count
+        - not_indexed_count
+        - not_configured_count
+        - unavailable_count
+        - checked_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: [string, "null"]
+        engines:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngine"
+        configured_engines:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngine"
+        result_count:
+          type: integer
+          minimum: 0
+        indexed_count:
+          type: integer
+          minimum: 0
+        not_indexed_count:
+          type: integer
+          minimum: 0
+        not_configured_count:
+          type: integer
+          minimum: 0
+        unavailable_count:
+          type: integer
+          minimum: 0
+        checked_at:
+          type: string
+          format: date-time
+
+    IndexStatusQueryListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusQuerySummary"
+        total:
+          type: integer
+          minimum: 0
+
+    IndexStatusEngineInfo:
+      type: object
+      required: [engine, display_name, configured, credentials, notes]
+      properties:
+        engine:
+          $ref: "#/components/schemas/IndexStatusEngine"
+        display_name:
+          type: string
+        configured:
+          type: boolean
+        credentials:
+          type: array
+          items:
+            type: string
+          description: |
+            所需凭据的环境变量名，例如 GOOGLE_SEARCH_CONSOLE_CREDENTIALS（服务账号 JSON）、
+            BING_WEBMASTER_API_KEY、BAIDU_INDEX_STATUS_TOKEN；与既有索引提交凭据分开，
+            提交 token 不能用于查询收录状态。
+        notes:
+          type: string
+          description: 开通与权限说明；缺凭据时前端按此提示，不显示成 not_indexed
+
+    IndexStatusEngineListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexStatusEngineInfo"
+        total:
+          type: integer
+          minimum: 0
+
+    # ------------------------------------------------------------------
+    # 1.7.0 引用归因与前后对照（feat/citation-loop）
+    # ------------------------------------------------------------------
+
+    CitationSourceType:
+      type: string
+      enum: [own_site, third_party]
+      description: |
+        own_site 判定规则见 ARCHITECTURE §20.3：引用 URL 的注册域与问题集目标域名相同
+        （含 www 前缀与子域归一）才记为本站，其余一律第三方；不做模糊匹配。
+
+    CitationAttributionItem:
+      type: object
+      required:
+        - answer_id
+        - question_id
+        - question
+        - platform
+        - snapshot_id
+        - captured_at
+        - url
+        - domain
+        - source_type
+        - target_domain_match
+        - matched_target_page
+        - matched_answer_page_id
+      properties:
+        answer_id:
+          type: string
+          format: uuid
+        question_id:
+          type: [string, "null"]
+        question:
+          type: string
+        platform:
+          type: string
+        snapshot_id:
+          type: string
+        captured_at:
+          type: string
+          format: date-time
+        url:
+          type: string
+        domain:
+          type: string
+          description: 注册域（去除 www 与端口）
+        source_type:
+          $ref: "#/components/schemas/CitationSourceType"
+        target_domain_match:
+          type: boolean
+          description: 域名是否等于问题集目标域名
+        matched_target_page:
+          type: boolean
+          description: 是否命中站点已知页面（site_pages）或已发布答案页，而不仅是域名相同
+        matched_answer_page_id:
+          type: [string, "null"]
+          description: 命中站点已知页面且该页面由答案页承载时给出答案页 ID
+
+    SnapshotCitationAttributionResponse:
+      type: object
+      required:
+        - snapshot_id
+        - question_set_id
+        - target_domain
+        - citations
+        - total
+        - own_site_count
+        - third_party_count
+        - target_page_hits
+      properties:
+        snapshot_id:
+          type: string
+        question_set_id:
+          type: string
+        target_domain:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/CitationAttributionItem"
+        total:
+          type: integer
+          minimum: 0
+        own_site_count:
+          type: integer
+          minimum: 0
+        third_party_count:
+          type: integer
+          minimum: 0
+        target_page_hits:
+          type: integer
+          minimum: 0
+          description: 命中站点已知页面的引用条数（强于域名命中）
+
+    CitationSourceBucket:
+      type: object
+      required:
+        - domain
+        - source_type
+        - citation_count
+        - answer_count
+        - share
+        - target_page_hits
+        - sample_urls
+      properties:
+        domain:
+          type: string
+        source_type:
+          $ref: "#/components/schemas/CitationSourceType"
+        citation_count:
+          type: integer
+          minimum: 0
+        answer_count:
+          type: integer
+          minimum: 0
+        share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 该域名引用条数 / 总引用条数
+        target_page_hits:
+          type: integer
+          minimum: 0
+        sample_urls:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+
+    QuestionSetCitationSourcesResponse:
+      type: object
+      required:
+        - question_set_id
+        - target_domain
+        - snapshot_ids
+        - answers_analyzed
+        - total_citations
+        - own_site_share
+        - third_party_share
+        - buckets
+        - generated_at
+      properties:
+        question_set_id:
+          type: string
+        target_domain:
+          type: string
+        snapshot_ids:
+          type: array
+          items:
+            type: string
+        answers_analyzed:
+          type: integer
+          minimum: 0
+          description: 参与统计的回答数（截断回答也计入，与报告口径一致）
+        total_citations:
+          type: integer
+          minimum: 0
+        own_site_share:
+          type: number
+          minimum: 0
+          maximum: 1
+        third_party_share:
+          type: number
+          minimum: 0
+          maximum: 1
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/CitationSourceBucket"
+          description: 按引用条数倒序
+        generated_at:
+          type: string
+          format: date-time
+
+    ImpactWindow:
+      type: object
+      required:
+        - snapshot_count
+        - answer_count
+        - mention_rate
+        - citation_rate
+        - first_captured_at
+        - last_captured_at
+      properties:
+        snapshot_count:
+          type: integer
+          minimum: 0
+        answer_count:
+          type: integer
+          minimum: 0
+          description: 该窗口内参与统计的回答数（即样本数）
+        mention_rate:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: answer_count 为 0 时为 null，不写 0 冒充
+        citation_rate:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        first_captured_at:
+          type: [string, "null"]
+          format: date-time
+        last_captured_at:
+          type: [string, "null"]
+          format: date-time
+
+    ImpactSignificance:
+      type: string
+      enum: [significant, not_significant]
+      description: |
+        两比例 z 检验，双侧 α=0.05，且两组样本数都 ≥ min_sample_per_group 才判 significant；
+        其余一律 not_significant 并在 reason 里写明原因。
+
+    ImpactSignificanceReason:
+      type: string
+      enum: [ok, sample_too_small, no_snapshot_after]
+      description: ok 表示检验可执行（结论仍可能是 not_significant）；sample_too_small 缺样本；no_snapshot_after 发布后还没测过。
+
+    AnswerPageImpactItem:
+      type: object
+      required:
+        - answer_page_id
+        - answer_page_title
+        - question_id
+        - question
+        - published_at
+        - before
+        - after
+        - mention_rate_delta
+        - citation_rate_delta
+        - significance
+        - significance_test
+        - p_value
+        - min_sample_per_group
+        - reason
+      properties:
+        answer_page_id:
+          type: string
+          format: uuid
+        answer_page_title:
+          type: string
+        question_id:
+          type: [string, "null"]
+        question:
+          type: string
+        published_at:
+          type: string
+          format: date-time
+        before:
+          $ref: "#/components/schemas/ImpactWindow"
+        after:
+          $ref: "#/components/schemas/ImpactWindow"
+        mention_rate_delta:
+          type: [number, "null"]
+        citation_rate_delta:
+          type: [number, "null"]
+        significance:
+          $ref: "#/components/schemas/ImpactSignificance"
+        significance_test:
+          type: string
+          description: 检验方法，固定 two_proportion_z_test（样本不足时仍回填，便于前端展示口径）
+        p_value:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        min_sample_per_group:
+          type: integer
+          minimum: 1
+        reason:
+          $ref: "#/components/schemas/ImpactSignificanceReason"
+
+    AnswerPageImpactResponse:
+      type: object
+      required:
+        - question_set_id
+        - target_domain
+        - min_sample_per_group
+        - items
+        - not_significant_count
+        - generated_at
+      properties:
+        question_set_id:
+          type: string
+        target_domain:
+          type: string
+        min_sample_per_group:
+          type: integer
+          minimum: 1
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnswerPageImpactItem"
+        not_significant_count:
+          type: integer
+          minimum: 0
+          description: 显式标注为 not_significant 的条目数，前端必须原样展示
+        generated_at:
+          type: string
           format: date-time

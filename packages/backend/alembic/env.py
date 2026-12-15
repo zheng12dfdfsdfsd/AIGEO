@@ -7,6 +7,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from app.admin import models as admin_models  # noqa: F401  运维记录表注册到元数据
 from app.alerts import models as alert_models  # noqa: F401  告警表注册到元数据
+from app.citation_loop import models as citation_loop_models  # noqa: F401  引用闭环表注册到元数据
 from app.config import get_settings
 from app.db import models  # noqa: F401  确保模型注册到元数据
 from app.db.base import Base

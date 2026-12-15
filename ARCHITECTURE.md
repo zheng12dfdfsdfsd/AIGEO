@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v2.0.1 全栈可用（v2.0.0 三块新能力 + 验收修复 D1–D6）
-> 契约版本：API `v1` / OpenAPI `1.6.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 状态：v2.0.1 全栈可用（v2.0.0 三块新能力 + 验收修复 D1–D6）+ 1.7.0 契约冻结（引用闭环，只做契约/模型/迁移/占位）
+> 契约版本：API `v1` / OpenAPI `1.7.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -137,6 +137,26 @@
 | 定时任务（复检 / 监测 / 静态再生成） | 已实现 | 已实现 | 已覆盖 | 三项 kind 全可用 |
 | 运维队列指标与密钥轮换 | 已实现 | 已实现 | 已覆盖 | 指标与 `/metrics/queue` 对齐 |
 | 501 占位 | 已删除 | — | — | 扫描结果 0 处残留 |
+
+### 1.7 1.7.0 契约冻结：引用闭环（feat/citation-loop）
+
+背景：v2.0.1 之前的优化是「排版级优化 + 只验证收录文件可访问」，没有任何一处能证明页面会被 AI 平台
+**收录**与**引用**。1.7.0 先把判定口径与数据结构冻结成契约，再按契约实现，避免又做出「看起来很完整、
+但没有一条硬链路」的版本。
+
+本版本**只做**：契约（`contracts/openapi.yaml` 1.7.0）、Pydantic 模型、ORM 模型、迁移 `0011`、
+501 占位路由、契约守卫与本文档。**不做**任何业务实现、不改前端、不改既有 54 个路径的字段与语义。
+
+| 链路 | 端点 | 状态 |
+|---|---|---|
+| 答案页（核心） | `POST/GET /sites/{siteId}/answer-pages`、`GET/PATCH /answer-pages/{answerPageId}`、`POST /answer-pages/{answerPageId}/publish` | 契约冻结，501 占位 |
+| AI 爬虫可达性 | `POST/GET /sites/{siteId}/crawler-accessibility` | 契约冻结，501 占位 |
+| 索引状态（不是提交回执） | `POST/GET /indexing/status-queries`、`GET /indexing/status-engines` | 契约冻结，501 占位 |
+| 引用归因与前后对照 | `GET /measurement/snapshots/{snapshotId}/citations`、`GET /measurement/question-sets/{questionSetId}/citation-sources`、`GET /measurement/question-sets/{questionSetId}/answer-page-impact` | 契约冻结，501 占位 |
+
+判定口径（被收录、被引用、归因规则、`not_significant` 门槛）见 §20；占位路由在
+`packages/backend/app/api/routes/contract_placeholders.py`，operation 集合守卫要求
+`app.openapi()` 与契约完全相等，任何一个漏注册都会让 `test_contract.py` 失败。
 
 ---
 
@@ -883,3 +903,141 @@ v2.0.0 验收提出 6 个缺陷，按「先修高、再补回归、最后统一�
 **平台默认模型（D4）**：Gemini `gemini-2.5-flash`、ChatGPT `gpt-4.1-mini`，两者都只是「示例默认值」，随账号可用型号用 `GEO_GEMINI_MODEL` / `GEO_CHATGPT_MODEL` 覆盖；BaseURL 默认官方地址，可用 `GEO_GEMINI_BASE_URL` / `GEO_CHATGPT_BASE_URL` 指向代理或兼容网关。无 Key 时这两个平台在能力列表里仍是未配置状态，不发起任何请求。
 
 **迁移**：本版本无新增 revision，`alembic heads` 仍为 `20261215_0010`；`test_migrations` 继续覆盖空库、0009 旧库、幂等与回滚。
+
+---
+
+## 20. 1.7.0 引用闭环：判定口径（契约冻结）
+
+本节是 1.7.0 冻结的**判定口径**，前后端、算法与测试都按这里实现，不允许各自解释。
+契约现状：`contracts/openapi.yaml` 1.7.0，63 个路径 / 213 个 schema；新增 13 个 operation 全部注册为
+501 `NOT_IMPLEMENTED` 占位；迁移 `20261215_0011` 新增 3 张表。业务实现见后续阶段计划（§20.8）。
+
+### 20.1 「被收录」的判定条件
+
+一个页面算「被收录」，必须**同时**满足：
+
+1. 站内可达：该 URL 属于站点已知页面（`site_pages`），最近一次抓取 `http_status` 为 2xx 且正文非空；
+2. 引擎明确返回已收录：Google Search Console URL Inspection 的 `verdict=PASS` 且 `coverageState`
+   不属于「URL is unknown to Google」「Discovered - currently not indexed」「Crawled - currently not indexed」
+   等未收录状态；Bing Webmaster URL 查询返回已索引；百度搜索资源平台返回已收录；
+3. 结论带查询时间：每条结果都有 `checked_at`，历史结论不冒充当前状态。
+
+**不算被收录的证据**（1.7.0 明确禁止）：`robots.txt` 放行、`sitemap.xml` 可访问、`llms.txt` 已生成、
+索引提交接口返回 200/202（提交回执只说明「收到」，不说明「收录」）、页面自身声明 `index, follow`。
+缺凭据时只能是 `not_configured`，上游失败只能是 `unavailable`；两者都不得回填 `not_indexed` 或 `indexed`。
+
+### 20.2 「被引用」的判定条件
+
+一次测量回答算「被引用」，必须满足：
+
+1. 回答有效：与报告口径一致（`status=answered/partial`，失败与截断标记按既有规则处理）；
+2. 该回答的 `citations` 里至少有一条 URL 的**注册域**等于问题集目标域（即 `source_type=own_site`）；
+3. 若还要算「命中目标页面」（更强的口径），该 URL 归一后必须命中 `site_pages.normalized_url`
+   或已发布答案页的 `published_url` / `path`；只有域名命中、页面未知时记为本站引用但**不算**命中目标页面。
+
+由此派生两个比率（分母都是参与统计的回答数）：
+
+- `citation_rate` = 至少一条本站引用的回答数 / 回答数；
+- `mention_rate` = 正文命中品牌名或别名（§9.4 去重口径）的回答数 / 回答数。
+
+新增链路不改 PWC 加权（README §1）：`citation_rank` 仍是引用列表中目标域名首次出现的位置，
+`pwc` 仍按既有公式计算，引用归因只解释「引了谁」，不重算排名。
+
+### 20.3 引用归因规则
+
+| 步骤 | 规则 |
+|---|---|
+| URL 归一 | 小写 scheme/host、去默认端口、去 fragment、去末尾斜杠；IDN 转 punycode；query 保留原序（不做语义排序） |
+| 域名归一 | 去 `www.` 前缀，取注册域（内置常见二级后缀表，其余取最后两段） |
+| `source_type` | 注册域 == 目标站注册域 → `own_site`（含子域，如 `blog.example.com`）；其余一律 `third_party` |
+| `target_domain_match` | 归一后的 host **完全等于**目标域（`www.` 归一到 apex，其它子域不算）→ true |
+| `matched_target_page` | 归一 URL 命中站点已知页面或已发布答案页 → true；仅域名相同不算 |
+| `matched_answer_page_id` | 命中的站点页面由答案页承载时给出答案页 ID，否则 null |
+| 去重 | 同一回答内同一 URL 只计一次；不同回答各自计一次（引用条数按「回答 × URL」计） |
+| 占比 | `share` = 该域名引用条数 / 总引用条数；`own_site_share + third_party_share = 1`（无引用时都是 0） |
+
+不允许的推断：不按路径相似度猜「应该是我站」、不把品牌名出现在第三方页面算作本站引用、
+不把重定向后的最终域判成来源域（以引擎给出的引用 URL 为准）。
+归因只读既有数据（`measurement_answers.citations`、`site_pages`、`answer_pages`），
+**不额外调用任何平台**，因此同一快照任意次查询结果一致。
+
+### 20.4 `not_significant` 的样本门槛
+
+发布前后对照（`GET /measurement/question-sets/{id}/answer-page-impact`）按答案页 `published_at` 切分：
+
+- `before`：该时间点之前**最近一次完成**的快照；`after`：该时间点之后**最近一次完成**的快照；
+- 一个快照内每个平台的每条回答各算一个样本（`answer_count`）；
+- 判 `significant` 必须同时满足：
+  1. `before.answer_count >= min_sample_per_group`（默认 5）；
+  2. `after.answer_count >= min_sample_per_group`；
+  3. 两比例 z 检验（`two_proportion_z_test`，合并比例标准误，双侧 α=0.05）`p_value < 0.05`。
+- 其余情况一律 `significance=not_significant`，并用 `reason` 说明：
+  - `sample_too_small`：任一组样本不足（含单组为 0）；
+  - `no_snapshot_after`：发布后还没有完成的快照（此时 `after.*` 比率为 null）。
+- 样本为 0 时 `mention_rate` / `citation_rate` 是 `null` 而不是 0，`delta` 同样为 null；
+  `p_value` 在检验不可执行时为 null，但 `significance_test` 仍回填方法名，便于前端展示口径。
+- 响应必须给出 `not_significant_count`，前端**不得隐藏**，也不得把 `not_significant` 描述成「提升」。
+
+### 20.5 答案页口径
+
+- **单位**：站点 × 问题集单个问题，一问一页；`(site_id, slug)` 唯一，重复生成只更新同一页，不产生重复页。
+- **来源**：只用该站点已抓取且 `status=ok` 的页面（可用 `source_page_ids` 收窄），不得引入站外事实；
+  每条要点/证据都要能回溯到 `sources[].url + excerpt`。
+- **结构**：`answer`（一句话）+ `key_points` + `evidences`（statistic / quote）+ `sources`（URL + 原文片段）
+  + `faq` + `json_ld`（至少 Article 与 FAQPage）+ 明确的 `published_at` / `updated_at`；
+  JSON-LD 的 `datePublished` / `dateModified` 分别取这两个时间，写死在页面里，不用渲染时刻。
+- **引擎**：`extraction` 为默认；`llm` 需要配置平台 Key，护栏与改写链路一致——输出出现站外事实、
+  要点无法回溯到来源片段、或结构不合法时，整体回落 `extraction` 并记录 `llm_model`，
+  不允许保留「一半 LLM 一半抽取」的混合结果。
+- **状态**：`draft`（默认，仅站内可见）→ `published`。`PATCH` 只切状态，不重建产物；
+  只有 `POST /answer-pages/{id}/publish` 才重建静态产物并写入 `sitemap.xml` 与 `llms.txt`，
+  响应用 `artifact_id` / `sitemap_updated` / `llms_txt_updated` 给出证据。
+- **失败**：没有可用页面或抽取不到任何事实 → 422 `ANSWER_PAGE_SOURCE_REQUIRED`，不生成空页面；
+  正文为空或没有站内出处时发布 → 409 `ANSWER_PAGE_NOT_PUBLISHABLE`。
+
+### 20.6 AI 爬虫可达性判定
+
+两段判定，先 robots 后抓取，任一段不通过都要给出可读原因：
+
+| 结论 `verdict` | 条件 |
+|---|---|
+| `robots_blocked` | robots 拒绝该 UA 访问该 URL；不发起抓取，`http_status` / `content_bytes` 为 null / 0 |
+| `http_error` | robots 放行但抓取非 2xx、超时或网络错误 |
+| `empty_content` | 2xx 但去标签后正文有效字符 < 200 |
+| `js_only` | 正文有效字符 < 200 且 HTML 含脚本骨架特征（空 `#app` / `#root` 容器、`__NEXT_DATA__`、`<noscript>` 提示开启 JS 等） |
+| `allowed` | 2xx 且正文有效字符 ≥ 200 |
+
+- `allowed` 字段表示「robots 放行且 HTTP 层拿到正文」，`js_only` 仍为 true，但 `verdict=js_only`
+  提醒 AI 爬虫可能读到空正文；这与 §10「不执行 JS」的限制一致。
+- robots 判定与诊断链路同源：Allow/Disallow 最长匹配、同级 Allow 优先；robots 拉取失败按 §10 默认禁止，
+  `robots_status=unavailable` 并在 `robots_reason` 写明，不擅自放行。
+- 检查只请求站点自身 host（允许 `localhost` / 内网，便于上线前离线自测），最多 10 个 URL、
+  每个 UA 每个 URL 只抓一次，不递归、不跟随跨站重定向。
+
+### 20.7 索引状态的凭据要求
+
+| 引擎 | 查询接口 | 凭据（环境变量） | 站点前置 |
+|---|---|---|---|
+| `google` | Search Console URL Inspection API（`urlInspection.index.inspect`） | `GOOGLE_SEARCH_CONSOLE_CREDENTIALS`（服务账号 JSON 或 OAuth 刷新令牌） | 站点已在 Search Console 验证为资源，服务账号需在资源内授权 |
+| `bing` | Bing Webmaster API（URL 信息查询） | `BING_WEBMASTER_API_KEY` | 站点已在 Bing Webmaster 验证，Key 由后台生成 |
+| `baidu` | 百度搜索资源平台收录查询 | `BAIDU_INDEX_STATUS_TOKEN` + `BAIDU_SITE` | 站点已在百度搜索资源平台验证 |
+
+- 既有 `INDEXNOW_API_KEY` / `GOOGLE_INDEXING_TOKEN` / `BAIDU_INDEX_TOKEN` 是**提交**凭据，
+  不能用于查询收录状态；提交成功 ≠ 被收录，这是 1.7.0 要纠正的核心误解。
+- 全部请求引擎都缺凭据 → 409 `INDEX_STATUS_ENGINE_NOT_CONFIGURED`；部分缺 → 200 + `not_configured` 条目；
+  上游失败 → `unavailable` + `INDEX_STATUS_UNAVAILABLE`，不重试伪造、不缓存旧结论冒充当前状态。
+- 凭据只从环境变量读取，不落库、不回显；实现阶段新增 `Settings` 字段时必须同步 `.env.example`（空值）。
+
+### 20.8 迁移、占位与后续计划
+
+- 迁移 `20261215_0011`：新增 `answer_pages`（`(site_id, slug)` 唯一）、`crawler_accessibility_checks`、
+  `index_status_queries`；**不新增引用表**——引用归因与前后对照由既有
+  `measurement_answers` / `site_pages` / `answer_pages` 派生，避免同一份引用出现两份事实。
+- 回滚 `0011 → 0010` 只删除这 3 张表与索引，不动既有表；空库、旧库升级、重复执行与回滚由
+  `test_migrations` 覆盖。
+- 501 占位在 `packages/backend/app/api/routes/contract_placeholders.py`，由 `contract_placeholders` 路由组注册；
+  `test_contract.py` 的 operation 集合守卫要求与契约**完全相等**，因此「契约加了但没注册」和
+  「注册了但契约没有」都会失败。
+- 后续（1.8）：按契约实现 13 个 operation，删除对应占位函数；前端补答案页、可达性、索引状态、
+  引用归因四个入口；E2E 必须断言「无凭据 409」「not_significant 原样展示」「发布后 sitemap/llms.txt 真的变化」，
+  不允许只判断元素存在。
