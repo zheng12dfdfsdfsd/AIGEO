@@ -15,12 +15,12 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import httpx
 
+from app.config import settings_env
 from app.geo.constants import AI_MAX_TOKENS, AI_PLATFORM_TIMEOUT_SECONDS
 from app.platforms.base import (
     MODE_EXTERNAL,
@@ -120,7 +120,7 @@ def platform_config_from_env(
     max_tokens: int | None = None,
 ) -> PlatformConfig:
     """按平台名读取 ``GEO_<NAME>_*`` 配置；用于测量链路指定多个平台。"""
-    source = env if env is not None else os.environ
+    source = env if env is not None else settings_env()
     normalized = (name or "").strip().lower()
     prefix = f"GEO_{normalized.upper()}"
     return PlatformConfig(
@@ -138,7 +138,7 @@ def platform_config_from_env(
 
 
 def platform_from_env(env: Mapping[str, str] | None = None) -> ChatPlatform:
-    source = env if env is not None else os.environ
+    source = env if env is not None else settings_env()
     name = (source.get("GEO_PLATFORM") or "local").strip().lower()
     return build_platform(platform_config_from_env(name, source))
 

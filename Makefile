@@ -60,6 +60,7 @@ e2e:
 	npm run e2e
 
 up:
+	@bash scripts/check-deploy-env.sh
 	docker compose up --build -d
 	@echo "前端: http://localhost:8080  后端健康: http://localhost:8000/api/v1/health"
 

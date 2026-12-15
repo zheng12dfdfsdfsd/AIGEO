@@ -1,11 +1,27 @@
 """运行配置。所有配置来自环境变量，不包含任何硬编码密钥。"""
 
 from functools import lru_cache
+from os import environ
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.url_seal import validate_seal_key
+from app.geo.constants import AI_MAX_TOKENS, AI_PLATFORM_TIMEOUT_SECONDS
+from app.measurement.constants import (
+    DEFAULT_CALL_DEADLINE_SECONDS,
+    DEFAULT_MAX_ATTEMPTS,
+    DEFAULT_MAX_CONCURRENCY,
+    DEFAULT_MIN_INTERVAL_SECONDS,
+    DEFAULT_RETRY_BASE_SECONDS,
+    DEFAULT_RETRY_MAX_SECONDS,
+    DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_WEB_CIRCUIT_SECONDS,
+    DEFAULT_WEB_CIRCUIT_THRESHOLD,
+    DEFAULT_WEB_INTERVAL_JITTER,
+    DEFAULT_WEB_INTERVAL_SECONDS,
+    DEFAULT_WEB_MAX_PER_MINUTE,
+)
 
 
 class Settings(BaseSettings):
@@ -60,6 +76,8 @@ class Settings(BaseSettings):
 
     # 改写发布：文件导出只允许写入白名单目录；webhook 有独立超时。
     publish_allowed_dir: str = "./data/published"
+    # 静态产物目录（llms.txt、sitemap、JSON-LD 等生成物的落盘根目录）。
+    static_artifacts_dir: str = "./data/artifacts"
     publish_webhook_timeout_seconds: float = Field(default=10.0, gt=0)
     # 发布条件更新的超时回收：进程崩溃后占位超过该时长自动释放。
     publish_claim_stale_seconds: int = Field(default=600, gt=0)
@@ -86,6 +104,86 @@ class Settings(BaseSettings):
     alert_score_delta_threshold: int = Field(default=10, ge=1, le=100)
     alert_visibility_delta_threshold: float = Field(default=0.2, ge=0.0, le=1.0)
     alert_rank_delta_threshold: float = Field(default=1.0, ge=0.0)
+
+    # 测量链路：统一从 Settings 读取，保证 .env 与容器环境变量一致生效。
+    geo_platform: str = "local"
+    geo_platform_timeout_seconds: float = Field(
+        default=AI_PLATFORM_TIMEOUT_SECONDS, gt=0
+    )
+    geo_platform_max_tokens: int = Field(default=AI_MAX_TOKENS, ge=1)
+    geo_perplexity_api_key: str = ""
+    geo_perplexity_base_url: str = ""
+    geo_perplexity_model: str = ""
+    geo_doubao_api_key: str = ""
+    geo_doubao_base_url: str = ""
+    geo_doubao_model: str = ""
+    geo_kimi_api_key: str = ""
+    geo_kimi_base_url: str = ""
+    geo_kimi_model: str = ""
+    geo_openai_compatible_api_key: str = ""
+    geo_openai_compatible_base_url: str = ""
+    geo_openai_compatible_model: str = ""
+
+    geo_measurement_platforms: str = ""
+    geo_measurement_max_concurrency: int = Field(
+        default=DEFAULT_MAX_CONCURRENCY, ge=1, le=16
+    )
+    geo_measurement_min_interval_seconds: float = Field(
+        default=DEFAULT_MIN_INTERVAL_SECONDS, ge=0
+    )
+    geo_measurement_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=1)
+    geo_measurement_max_attempts: int = Field(default=DEFAULT_MAX_ATTEMPTS, ge=1, le=5)
+    geo_measurement_retry_base_seconds: float = Field(
+        default=DEFAULT_RETRY_BASE_SECONDS, ge=0
+    )
+    geo_measurement_retry_max_seconds: float = Field(
+        default=DEFAULT_RETRY_MAX_SECONDS, ge=0
+    )
+    geo_measurement_call_deadline_seconds: float = Field(
+        default=DEFAULT_CALL_DEADLINE_SECONDS, ge=1
+    )
+    geo_measurement_web_interval_seconds: float = Field(
+        default=DEFAULT_WEB_INTERVAL_SECONDS, ge=0
+    )
+    geo_measurement_web_interval_jitter: float = Field(
+        default=DEFAULT_WEB_INTERVAL_JITTER, ge=0
+    )
+    geo_measurement_web_max_per_minute: int = Field(
+        default=DEFAULT_WEB_MAX_PER_MINUTE, ge=1, le=60
+    )
+    geo_measurement_web_circuit_threshold: int = Field(
+        default=DEFAULT_WEB_CIRCUIT_THRESHOLD, ge=1, le=10
+    )
+    geo_measurement_web_circuit_seconds: float = Field(
+        default=DEFAULT_WEB_CIRCUIT_SECONDS, ge=1
+    )
+
+    # 豆包网页版会话（Cookie/Token/签名只在内存中使用，不落库、不写日志）。
+    geo_doubao_web_cookie: str = ""
+    geo_doubao_web_csrf: str = ""
+    geo_doubao_web_device_id: str = ""
+    geo_doubao_web_web_id: str = ""
+    geo_doubao_web_fp: str = ""
+    geo_doubao_web_ms_token: str = ""
+    geo_doubao_web_transport: str = "samantha"
+    geo_doubao_web_a_bogus: str = ""
+    geo_doubao_web_sign_bridge_url: str = ""
+    geo_doubao_web_bot_id: str = ""
+    geo_doubao_web_base_url: str = ""
+    geo_doubao_web_model: str = ""
+
+    # 千问网页版会话（同上）。
+    geo_qwen_web_region: str = "intl"
+    geo_qwen_web_token: str = ""
+    geo_qwen_web_cookie: str = ""
+    geo_qwen_web_device_id: str = ""
+    geo_qwen_web_sign: str = ""
+    geo_qwen_web_nonce: str = ""
+    geo_qwen_web_timestamp: str = ""
+    geo_qwen_web_sign_type: str = ""
+    geo_qwen_web_sign_bridge_url: str = ""
+    geo_qwen_web_base_url: str = ""
+    geo_qwen_web_model: str = ""
 
     log_level: str = "INFO"
 
@@ -129,3 +227,22 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
+
+def settings_env(settings: Settings | None = None) -> dict[str, str]:
+    """把 Settings 展开成环境变量映射，供仍按 GEO_* 名称解析的适配器读取。
+
+    这样 ``.env`` / 容器环境变量都先进入 Settings，再统一供测量与网页版平台使用。
+    """
+    current = settings or get_settings()
+    mapping: dict[str, str] = {}
+    for name, value in current.model_dump().items():
+        if value is None:
+            continue
+        mapping[name.upper()] = (
+            "true" if value is True else "false" if value is False else str(value)
+        )
+    # 运行时环境变量优先于 .env（pydantic-settings 的既定优先级），
+    # 同时让测试/运维在进程启动后临时覆盖变量仍然生效。
+    mapping.update(environ)
+    return mapping
