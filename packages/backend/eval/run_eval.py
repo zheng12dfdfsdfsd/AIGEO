@@ -40,7 +40,8 @@ GROUPS = ("good", "medium", "bad")
 GOOD_MIN = 70
 MEDIUM_RANGE = (45, 69)
 BAD_MAX = 50
-MIN_SAMPLES = 20
+MIN_SAMPLES = 45
+MIN_PER_GROUP = 15
 
 
 def _group_of(name: str) -> str:
@@ -93,6 +94,13 @@ def summarize(rows: Iterable[dict]) -> dict:
         if not group_rows:
             continue
         count = len(group_rows)
+        improved = sum(1 for row in group_rows if row["delta"] > 0)
+        coverage_before = round(
+            sum(row["method_coverage_before"] for row in group_rows) / count, 1
+        )
+        coverage_after = round(
+            sum(row["method_coverage_after"] for row in group_rows) / count, 1
+        )
         summary[group] = {
             "count": count,
             "programmatic_before_avg": round(
@@ -101,19 +109,21 @@ def summarize(rows: Iterable[dict]) -> dict:
             "programmatic_after_avg": round(
                 sum(row["programmatic_after"] for row in group_rows) / count, 1
             ),
+            "programmatic_delta_avg": round(
+                sum(row["delta"] for row in group_rows) / count, 1
+            ),
             "programmatic_before_min": min(row["programmatic_before"] for row in group_rows),
             "programmatic_before_max": max(row["programmatic_before"] for row in group_rows),
-            "method_coverage_before_avg": round(
-                sum(row["method_coverage_before"] for row in group_rows) / count, 1
-            ),
-            "method_coverage_after_avg": round(
-                sum(row["method_coverage_after"] for row in group_rows) / count, 1
-            ),
+            "method_coverage_before_avg": coverage_before,
+            "method_coverage_after_avg": coverage_after,
+            "method_coverage_delta_avg": round(coverage_after - coverage_before, 1),
             "max_keyword_density": round(
                 max(row["max_keyword_density"] for row in group_rows), 2
             ),
             "stuffing_flagged": sum(1 for row in group_rows if row["stuffing_flagged"]),
-            "improved_samples": sum(1 for row in group_rows if row["delta"] > 0),
+            "improved_samples": improved,
+            "improved_ratio": round(improved / count, 3),
+            "improved_percent": round(improved / count * 100, 1),
         }
     return summary
 
@@ -185,6 +195,10 @@ def _check_gates(rows: list[dict], groups: dict, pwc_ok: bool) -> list[str]:
     for group in GROUPS:
         if group not in groups:
             failures.append(f"缺少分组 {group}")
+        elif groups[group]["count"] < MIN_PER_GROUP:
+            failures.append(
+                f"分组 {group} 样例数 {groups[group]['count']} < {MIN_PER_GROUP}"
+            )
     for row in rows:
         if row["group"] == "good" and row["programmatic_before"] < GOOD_MIN:
             failures.append(f"{row['name']} 好页面基线 {row['programmatic_before']} < {GOOD_MIN}")
@@ -228,8 +242,9 @@ def _markdown(payload: dict) -> str:
         "",
         "## 分组基线",
         "",
-        "| 分组 | 数量 | 基线均值 | 基线区间 | 优化后均值 | 方法覆盖度(前→后) | 提升样例数 |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| 分组 | 数量 | 基线均值 | 基线区间 | 优化后均值 | 优化Δ均值 | "
+        "方法覆盖度(前→后) | 覆盖度Δ | 提升条数占比 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for group in GROUPS:
         item = payload["groups"].get(group)
@@ -238,9 +253,11 @@ def _markdown(payload: dict) -> str:
         lines.append(
             f"| {group} | {item['count']} | {item['programmatic_before_avg']} | "
             f"{item['programmatic_before_min']}-{item['programmatic_before_max']} | "
-            f"{item['programmatic_after_avg']} | "
+            f"{item['programmatic_after_avg']} | {item['programmatic_delta_avg']:+} | "
             f"{item['method_coverage_before_avg']} → {item['method_coverage_after_avg']} | "
-            f"{item['improved_samples']}/{item['count']} |"
+            f"{item['method_coverage_delta_avg']:+} | "
+            f"{item['improved_samples']}/{item['count']} "
+            f"({item['improved_percent']}%) |"
         )
     lines.extend(
         [
@@ -302,12 +319,14 @@ def _markdown(payload: dict) -> str:
             "## 说明",
             "",
             "1. 基线只统计程序化分（README §5.3）；无 AI Key 时最终分等于程序化分，权重 1.0/0.0。",
-            "2. 优化器只做抽取式改写（首段拆分、分句转列表、FAQ 取原文首句、"
-            "JSON-LD/llms.txt 草稿），不生成未出现的数据或来源；"
-            "字数、统计、引用、外链类缺口只给建议。",
-            "3. 差页面基线最低 40 分，因为 README §5.3 的基准分是 40，"
+            "2. 优化器只做抽取式改写：首段拆分、分句转列表、FAQ 取原文首句、"
+            "已有外链重组为参考来源、已有数字摘录为关键数据、已有引语补「原文写道」归属，"
+            "并生成 JSON-LD/llms.txt 草稿；不新增来源、不改数值、不虚构说话人。",
+            "3. 差页面（<50）先补「内容要点」结构与 FAQ，再做方法增强；"
+            "好页面（≥80）只做不损分的补强，且整页复评分不得下降（下降则整体回滚）。",
+            "4. 差页面基线最低 40 分，因为 README §5.3 的基准分是 40，"
             "D 级（<40）在现有口径下不可达。",
-            "4. 方法覆盖度按 README §2 报道增益（中值）加权，仅用于诊断与改写排序，不进入最终分。",
+            "5. 方法覆盖度按 README §2 报道增益（中值）加权，仅用于诊断与改写排序，不进入最终分。",
         ]
     )
     return "\n".join(lines) + "\n"

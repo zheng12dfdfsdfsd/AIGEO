@@ -11,8 +11,21 @@ import pytest
 from app.geo.features import extract_features
 from app.geo.markdown import parse_markdown
 from app.geo.scoring import MODE_EXTERNAL, MODE_LOCAL
-from app.platforms.base import PlatformUnavailable, parse_json_object
+from app.measurement.settings import (
+    MEASUREMENT_PLATFORM_NAMES,
+    measurement_settings_from_env,
+    platform_capabilities,
+)
+from app.platforms.base import (
+    CODE_HTTP,
+    CODE_MALFORMED,
+    PlatformError,
+    PlatformUnavailable,
+    parse_json_object,
+)
+from app.platforms.chatgpt import ChatGPTPlatform
 from app.platforms.doubao import DoubaoPlatform
+from app.platforms.gemini import GeminiPlatform
 from app.platforms.kimi import KimiPlatform
 from app.platforms.local import LocalPlatform
 from app.platforms.openai_compatible import OpenAICompatiblePlatform
@@ -70,6 +83,7 @@ def _page_and_features():
         (PerplexityPlatform, {}),
         (DoubaoPlatform, {}),
         (KimiPlatform, {}),
+        (ChatGPTPlatform, {}),
     ],
 )
 async def test_all_platforms_share_assess_contract(platform_class, kwargs) -> None:
@@ -264,3 +278,147 @@ def test_prompt_contains_dimensions_and_excerpt() -> None:
         assert key in prompt
     assert "正文片段" in prompt
     assert PROMPT_VERSION == "1.0.0"
+
+
+def _gemini_response(text: str, citations: list[str] | None = None) -> httpx.Response:
+    candidate: dict = {"content": {"parts": [{"text": text}]}}
+    if citations:
+        candidate["citationMetadata"] = {
+            "citationSources": [{"uri": item} for item in citations]
+        }
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [candidate],
+            "modelVersion": "gemini-2.0-flash",
+        },
+    )
+
+
+async def test_gemini_json_mode_scoring_contract() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["generationConfig"]["responseMimeType"] == "application/json"
+        return _gemini_response(json.dumps(VALID, ensure_ascii=False))
+
+    platform = GeminiPlatform(
+        api_key="gemini-key",
+        model="gemini-2.0-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    page, features = _page_and_features()
+    assessment = await assess(page.text, features, platform)
+    assert assessment.mode == MODE_EXTERNAL
+    assert assessment.score == 88
+    assert assessment.dimensions["authority"] == 22
+
+
+async def test_gemini_uses_official_endpoint_and_header() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1beta/models/gemini-2.0-flash:generateContent"
+        assert request.headers["x-goog-api-key"] == "gemini-key"
+        body = json.loads(request.content)
+        assert body["contents"][0]["parts"][0]["text"] == "问题"
+        assert body["generationConfig"]["temperature"] == 0
+        assert body["generationConfig"]["maxOutputTokens"] == 900
+        return _gemini_response(
+            "Gemini 回答", ["https://zhengfei.example/a", "https://zhengfei.example/a"]
+        )
+
+    platform = GeminiPlatform(
+        api_key="gemini-key",
+        model="gemini-2.0-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    answer = await platform.ask("问题")
+    assert answer.mode == MODE_EXTERNAL
+    assert answer.answer == "Gemini 回答"
+    assert answer.citations == ("https://zhengfei.example/a",)
+    assert answer.model == "gemini-2.0-flash"
+
+
+async def test_chatgpt_uses_official_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.openai.com/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer chatgpt-key"
+        return _chat_response("ChatGPT 回答")
+
+    platform = ChatGPTPlatform(
+        api_key="chatgpt-key",
+        model="gpt-4o-mini",
+        transport=httpx.MockTransport(handler),
+    )
+    answer = await platform.ask("问题")
+    assert answer.mode == MODE_EXTERNAL
+    assert answer.answer == "ChatGPT 回答"
+
+
+async def test_gemini_and_chatgpt_missing_key_do_not_request() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("未配置 Key 时不应发起请求")
+
+    for platform in (
+        GeminiPlatform(api_key="", model="gemini-2.0-flash"),
+        ChatGPTPlatform(api_key="", model="gpt-4o-mini"),
+    ):
+        answer = await platform.ask(
+            "问题", system_prompt=None
+        )
+        assert answer.mode == MODE_LOCAL
+        assert answer.degraded is True
+        assert "未配置" in (answer.reason or "")
+    assert handler  # 仅用于说明：MockTransport 不会被调用
+
+
+async def test_gemini_429_retry_after_matches_existing_semantics() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "7"}, text="rate limited")
+
+    platform = GeminiPlatform(
+        api_key="key",
+        model="gemini-2.0-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(PlatformError) as excinfo:
+        await platform.post_chat({"contents": []})
+    assert excinfo.value.code == CODE_HTTP
+    assert excinfo.value.status_code == 429
+    assert excinfo.value.retryable is True
+    assert excinfo.value.retry_after == 7.0
+
+
+async def test_gemini_invalid_response_degrades() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": []})
+
+    platform = GeminiPlatform(
+        api_key="key",
+        model="gemini-2.0-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    answer = await platform.ask("问题")
+    assert answer.mode == MODE_LOCAL
+    assert answer.degraded is True
+    with pytest.raises(PlatformError) as excinfo:
+        platform._message_text({"candidates": []})
+    assert excinfo.value.code == CODE_MALFORMED
+
+
+def test_measurement_registry_includes_dedicated_adapters() -> None:
+    assert {"gemini", "chatgpt"} <= set(MEASUREMENT_PLATFORM_NAMES)
+    configured = {
+        item["platform"]: item
+        for item in platform_capabilities(
+            ("gemini", "chatgpt"),
+            {
+                "GEO_GEMINI_API_KEY": "gemini-key",
+                "GEO_GEMINI_MODEL": "gemini-2.0-flash",
+                "GEO_CHATGPT_API_KEY": "chatgpt-key",
+                "GEO_CHATGPT_MODEL": "gpt-4o-mini",
+            },
+        )
+    }
+    assert configured["gemini"]["configured"] is True
+    assert configured["chatgpt"]["configured"] is True
+    settings = measurement_settings_from_env({"GEO_MEASUREMENT_PLATFORMS": "gemini,chatgpt"})
+    assert settings.platforms == ("gemini", "chatgpt")

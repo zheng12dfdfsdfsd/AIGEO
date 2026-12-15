@@ -99,6 +99,22 @@ async def _crawl_consumer(settings: Settings, stop: asyncio.Event) -> None:
             await asyncio.sleep(settings.worker_poll_interval_seconds)
 
 
+async def _alert_consumer(settings: Settings, stop: asyncio.Event) -> None:
+    """告警外发消费者：SMTP/webhook 为同步阻塞调用，放到线程池执行。"""
+    from app.alerts.delivery_service import process_next_delivery
+
+    while not stop.is_set():
+        try:
+            processed = await asyncio.to_thread(process_next_delivery, settings)
+            if not processed:
+                await asyncio.sleep(settings.worker_poll_interval_seconds)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("告警外发循环异常")
+            await asyncio.sleep(settings.worker_poll_interval_seconds)
+
+
 async def run() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -126,6 +142,7 @@ async def run() -> None:
             for _ in range(settings.worker_concurrency)
         ],
         asyncio.create_task(_crawl_consumer(settings, stop)),
+        asyncio.create_task(_alert_consumer(settings, stop)),
     ]
     if settings.scheduler_enabled:
         tasks.append(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app.geo.optimize import optimize_markdown, rescore
@@ -88,7 +89,71 @@ def test_optimizer_is_deterministic() -> None:
 def test_words_without_structure_are_not_invented() -> None:
     """严重不足的页面不被自动补写事实，只追加结构化草稿。"""
     plan = optimize_markdown((SAMPLES / "bad_01_product_intro.md").read_text(encoding="utf-8"))
-    assert plan.comparison.programmatic_delta == 0
-    assert plan.after.programmatic_score == plan.before.programmatic_score
+    assert plan.comparison.programmatic_delta >= 0
+    assert plan.after.programmatic_score >= plan.before.programmatic_score
     assert "faq_block" not in {item.kind for item in plan.artifacts if item.applied}
-    assert evaluate_text(plan.rewritten).programmatic_score == plan.before.programmatic_score
+    assert evaluate_text(plan.rewritten).programmatic_score == plan.after.programmatic_score
+
+
+def test_bad_page_gets_structure_before_method_enhancement() -> None:
+    plan = optimize_markdown(
+        (SAMPLES / "bad_02_company_intro.md").read_text(encoding="utf-8")
+    )
+    applied = {item.kind for item in plan.artifacts if item.applied}
+    assert "structure_block" in applied
+    assert plan.after.programmatic_score >= plan.before.programmatic_score
+    # 结构块只重排原文，不引入新的事实性长句。
+    assert "内容要点" in plan.rewritten
+
+
+def test_cite_sources_only_reorganizes_existing_links() -> None:
+    text = (
+        "# 评分方法\n\n"
+        "GEO 评分需要可验证的证据，本文给出完整流程与边界。\n\n"
+        "## 流程\n\n"
+        "先做程序化评分，再做语义补充，最后按 40/60 融合。\n\n"
+        "参考实现见 [公开论文](https://arxiv.org/abs/2401.00001) 与 "
+        "[行业报告](https://example.org/report)。\n"
+    )
+    before_links = set(re.findall(r"https?://[^\s)\]>]+", text))
+    plan = optimize_markdown(text)
+    applied = {item.kind for item in plan.artifacts if item.applied}
+    assert "cite_sources" in applied
+    assert "参考来源" in plan.rewritten
+    after_links = {
+        link
+        for link in re.findall(r"https?://[^\s)\]>\"]+", plan.rewritten)
+        if "schema.org" not in link
+    }
+    assert after_links == before_links
+    assert plan.after.methods.coverage >= plan.before.methods.coverage
+
+
+def test_statistics_block_reuses_existing_numbers_only() -> None:
+    text = (
+        "# 运营复盘\n\n"
+        "本季度转化率为 12%，团队把投放预算集中到高意向渠道。\n\n"
+        "## 结论\n\n"
+        "整体投放效率提升，后续继续观察转化变化。\n"
+    )
+    before_numbers = re.findall(r"\d+(?:\.\d+)?\s*(?:%|元)", text)
+    plan = optimize_markdown(text)
+    applied = {item.kind for item in plan.artifacts if item.applied}
+    assert "statistics_block" in applied
+    after_numbers = re.findall(r"\d+(?:\.\d+)?\s*(?:%|元)", plan.rewritten)
+    assert set(after_numbers) == set(before_numbers)
+    assert plan.after.methods.coverage >= plan.before.methods.coverage
+
+
+def test_quotation_attribution_does_not_invent_speakers() -> None:
+    text = (
+        "# 方法笔记\n\n"
+        "“好的结构让模型更容易抽取答案。”这句话说明了结构的重要性。\n\n"
+        "## 说明\n\n"
+        "我们只做抽取式改写，不新增事实。\n"
+    )
+    plan = optimize_markdown(text)
+    applied = {item.kind for item in plan.artifacts if item.applied}
+    assert "quotation_attribution" in applied
+    assert "原文写道" in plan.rewritten
+    assert "“好的结构让模型更容易抽取答案。”" in plan.rewritten

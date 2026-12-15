@@ -20,36 +20,6 @@ def _pending() -> Response:
     return Response(status_code=status.HTTP_501_NOT_IMPLEMENTED)
 
 
-@router.get("/alerts/{alertId}/deliveries", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def list_alert_deliveries(alertId: str) -> Response:  # noqa: N803 - 与契约参数名一致
-    return _pending()
-
-
-@router.get("/alert-channels", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def list_alert_channels() -> Response:
-    return _pending()
-
-
-@router.post("/alert-channels", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def create_alert_channel() -> Response:
-    return _pending()
-
-
-@router.patch("/alert-channels/{channelId}", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def update_alert_channel(channelId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.delete("/alert-channels/{channelId}", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def delete_alert_channel(channelId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.post("/alert-channels/{channelId}/test", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def test_alert_channel(channelId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
 @router.post("/sites/{siteId}/static-generate", status_code=status.HTTP_501_NOT_IMPLEMENTED)
 def generate_site_artifacts(siteId: str) -> Response:  # noqa: N803
     return _pending()

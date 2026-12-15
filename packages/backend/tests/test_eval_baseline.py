@@ -8,10 +8,13 @@ from eval.run_eval import _check_gates, run_pwc, run_samples, summarize
 def test_eval_set_has_required_size_and_groups() -> None:
     rows = run_samples()
     groups = summarize(rows)
-    assert len(rows) >= 20
-    assert groups["good"]["count"] >= 6
-    assert groups["medium"]["count"] >= 6
-    assert groups["bad"]["count"] >= 6
+    assert len(rows) >= 45
+    assert groups["good"]["count"] >= 15
+    assert groups["medium"]["count"] >= 15
+    assert groups["bad"]["count"] >= 15
+    for group in groups.values():
+        assert 0 <= group["improved_ratio"] <= 1
+        assert "method_coverage_delta_avg" in group
 
 
 def test_baseline_and_pipeline_meet_gates() -> None:
