@@ -13,5 +13,7 @@ data/
 node_modules/
 dist/
 .vite/
+e2e/.tmp/
+e2e/report/
 .DS_Store
 *.log

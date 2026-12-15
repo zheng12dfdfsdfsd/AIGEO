@@ -56,3 +56,46 @@ jobs:
         run: pip install "openapi-spec-validator>=0.7,<1.0" "pyyaml>=6,<7"
       - name: 校验契约
         run: python scripts/validate_contract.py
+
+  e2e:
+    name: 端到端（Playwright）
+    runs-on: ubuntu-latest
+    # 质量门禁串联：ruff/pytest、契约校验、前端 typecheck+build 全部通过后才跑 E2E。
+    needs: [backend, frontend, contract]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/backend/pyproject.toml
+      - name: 安装后端依赖
+        run: pip install -e "packages/backend[dev]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/frontend/package-lock.json
+      - name: 安装前端依赖
+        run: npm ci --prefix packages/frontend
+      - name: 安装 E2E 依赖
+        run: npm ci
+      - name: 安装 Chromium
+        run: npx playwright install --with-deps chromium
+      - name: 运行 Playwright（API + Worker + 前端 + 静态样本站）
+        run: npm run e2e
+        env:
+          CI: "true"
+      - name: 上传失败证据（trace / 截图 / 运行栈日志）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure
+          path: |
+            e2e/report
+            e2e/.tmp/logs
+          retention-days: 7
+          if-no-files-found: warn

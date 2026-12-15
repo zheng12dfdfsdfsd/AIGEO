@@ -1,0 +1,117 @@
+import { createQuestionSet, createSettledAudit, expect, stack, test } from "../support/fixtures";
+import type { APIRequestContext } from "@playwright/test";
+
+const VIEWPORT = { width: 390, height: 844 };
+
+let apiContext: APIRequestContext;
+let auditId: string;
+let questionSetId: string;
+
+test.beforeAll(async ({ playwright }) => {
+  apiContext = await playwright.request.newContext();
+  const audit = await createSettledAudit(
+    apiContext,
+    `${stack().siteUrl}/article?e2e=responsive-${Date.now()}`,
+  );
+  auditId = audit.id;
+
+  const questionSet = await createQuestionSet(apiContext, {
+    name: `E2E 窄屏问题集 ${Date.now()}`,
+    target_brand: "正飞",
+    target_domain: "example.com",
+    questions: ["正飞 GEO 优化平台怎么样？"],
+  });
+  questionSetId = questionSet.id;
+  for (const label of ["窄屏-A", "窄屏-B"]) {
+    const response = await apiContext.post(
+      `${stack().apiUrl}/api/v1/measurement/question-sets/${questionSet.id}/manual-answers`,
+      {
+        data: {
+          platform: "perplexity",
+          label,
+          answers: [
+            {
+              question_id: questionSet.questions[0].id,
+              answer: "正飞（example.com）提供 GEO 诊断与优化能力。",
+              citations: ["https://example.com/article"],
+            },
+          ],
+        },
+      },
+    );
+    expect(response.ok()).toBeTruthy();
+  }
+});
+
+test.afterAll(async () => {
+  await apiContext.dispose();
+});
+
+test.describe("390px 横向溢出检查", () => {
+  const cases: { name: string; path: () => string; ready: string }[] = [
+    { name: "控制台", path: () => "/#/console", ready: "控制台" },
+    { name: "诊断报告", path: () => `/#/report/${auditId}`, ready: "诊断报告" },
+    { name: "趋势分析", path: () => "/#/trend", ready: "趋势分析" },
+    { name: "收录管理", path: () => "/#/indexing", ready: "收录管理" },
+    { name: "批量诊断", path: () => "/#/batch", ready: "批量诊断" },
+    { name: "定时任务", path: () => "/#/schedules", ready: "定时任务" },
+    { name: "告警", path: () => "/#/alerts", ready: "告警" },
+    { name: "平台状态", path: () => "/#/measurement/platforms", ready: "平台状态" },
+    { name: "问题集列表", path: () => "/#/measurement/questions", ready: "问题集" },
+    { name: "新建问题集", path: () => "/#/measurement/questions/new", ready: "新建问题集" },
+    {
+      name: "问题集概览",
+      path: () => `/#/measurement/questions/${questionSetId}`,
+      ready: "问题集信息",
+    },
+    {
+      name: "运行测量",
+      path: () => `/#/measurement/questions/${questionSetId}/run`,
+      ready: "选择平台",
+    },
+    {
+      name: "结果矩阵",
+      path: () => `/#/measurement/questions/${questionSetId}/report`,
+      ready: "问题 × 平台",
+    },
+    {
+      name: "回答详情",
+      path: () => `/#/measurement/questions/${questionSetId}/answers`,
+      ready: "回答记录",
+    },
+    {
+      name: "人工粘贴",
+      path: () => `/#/measurement/questions/${questionSetId}/manual`,
+      ready: "粘贴回答",
+    },
+    {
+      name: "快照对比",
+      path: () => `/#/measurement/questions/${questionSetId}/compare`,
+      ready: "平台指标变化",
+    },
+  ];
+
+  for (const item of cases) {
+    test(`${item.name} 在 390px 无横向溢出`, async ({ page }) => {
+      await page.setViewportSize(VIEWPORT);
+      await page.goto(item.path());
+      await expect(page.getByText(item.ready).first()).toBeVisible();
+      // 等异步数据落地后再量宽度，避免量到加载态。
+      await page.waitForLoadState("networkidle");
+      const metrics = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        document: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+      }));
+      expect(metrics.viewport).toBe(390);
+      expect(
+        metrics.document,
+        `${item.name} document.scrollWidth=${metrics.document}，视口=${metrics.viewport}`,
+      ).toBeLessThanOrEqual(metrics.viewport + 1);
+      expect(
+        metrics.body,
+        `${item.name} body.scrollWidth=${metrics.body}，视口=${metrics.viewport}`,
+      ).toBeLessThanOrEqual(metrics.viewport + 1);
+    });
+  }
+});
