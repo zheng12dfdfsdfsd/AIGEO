@@ -712,6 +712,10 @@ select {
   gap: 12px;
 }
 
+.stat-row-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .stat {
   display: flex;
   flex-direction: column;
@@ -2568,6 +2572,291 @@ select {
   text-decoration: underline;
 }
 
+/* 站点 / 改写 / 索引提交 / 竞品 / 运维（契约 1.5.0） */
+.dev-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 28px;
+  border-bottom: 1px solid var(--border);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: 12px;
+}
+
+.dev-banner .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.table-link-strong {
+  font-weight: 500;
+}
+
+.site-list-table {
+  min-width: 720px;
+}
+
+.site-pages-table {
+  min-width: 820px;
+}
+
+.crawl-form {
+  display: grid;
+  grid-template-columns: 180px 220px auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.crawl-form .primary-button {
+  justify-self: start;
+}
+
+.crawl-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.crawl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crawl-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.crawl-panel .meter {
+  height: 6px;
+}
+
+.list-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.rewrites-table {
+  min-width: 980px;
+}
+
+.rule-delta-table {
+  min-width: 460px;
+}
+
+.rewrite-score-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.rewrite-score-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+}
+
+.rewrite-score-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rewrite-actions-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.diff-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.diff-pane-wrap,
+.diff-unified {
+  min-width: 0;
+}
+
+.diff-unified {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.diff-pane-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.diff-pane {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-code {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.diff-line {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-line-add {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.diff-line-del {
+  background: var(--bad-soft);
+  color: var(--bad-text);
+}
+
+.diff-line-hunk {
+  color: var(--info);
+}
+
+.diff-line-meta {
+  color: var(--muted);
+}
+
+.indexing-submit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.indexing-submit-table {
+  min-width: 820px;
+}
+
+.submissions-table {
+  min-width: 880px;
+}
+
+.competitor-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.competitor-table {
+  min-width: 980px;
+}
+
+.competitor-question-col {
+  min-width: 240px;
+}
+
+.competitor-question {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 240px;
+  max-width: 340px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.competitor-cell {
+  min-width: 180px;
+  vertical-align: top;
+}
+
+.competitor-cell-target {
+  background: var(--primary-soft);
+}
+
+.competitor-cell-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ops-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.ops-note .icon {
+  margin-top: 2px;
+  color: var(--primary-text);
+}
+
+.ops-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.publish-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
 /* 响应式 */
 @media (max-width: 1180px) {
   .split {
@@ -2662,6 +2951,19 @@ select {
 
   .answer-detail {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .diff-columns,
+  .rewrite-actions-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crawl-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crawl-form .primary-button {
+    justify-self: start;
   }
 }
 
@@ -2804,5 +3106,46 @@ select {
 
   .meta-item-wide {
     grid-column: auto;
+  }
+
+  .dev-banner {
+    padding: 8px 12px;
+    align-items: flex-start;
+  }
+
+  .crawl-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crawl-form .primary-button {
+    width: 100%;
+  }
+
+  .crawl-stats {
+    gap: 6px 12px;
+  }
+
+  .rewrite-score-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .rewrite-score-arrow {
+    flex-direction: row;
+    justify-content: center;
+  }
+
+  .competitor-table {
+    min-width: 760px;
+  }
+
+  .competitor-question {
+    min-width: 160px;
+    max-width: 200px;
+    font-size: 12px;
+  }
+
+  .competitor-cell {
+    min-width: 150px;
   }
 }

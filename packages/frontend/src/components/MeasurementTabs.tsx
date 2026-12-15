@@ -12,6 +12,7 @@ const TABS: { view: MeasurementView; label: string }[] = [
   { view: "answers", label: "回答详情" },
   { view: "manual", label: "人工粘贴" },
   { view: "compare", label: "快照对比" },
+  { view: "competitors", label: "竞品对比" },
 ];
 
 export function MeasurementTabs({ questionSetId, current }: Props) {

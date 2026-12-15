@@ -633,3 +633,267 @@ export interface AlertListResponse {
 export interface AlertReadAllResponse {
   updated: number;
 }
+
+// 站点（契约 1.5.0：sites）
+export type SitePageStatus = "pending" | "crawling" | "ok" | "issue" | "failed";
+export type SiteCrawlStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface SiteSummary {
+  id: string;
+  name: string;
+  domain: string;
+  tags: string[];
+  default_question_set_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SitePageItem {
+  id: string;
+  site_id: string;
+  url: string;
+  title: string;
+  status: SitePageStatus;
+  last_score: number | null;
+  last_grade: Grade | null;
+  last_crawled_at: string | null;
+  updated_at: string;
+}
+
+export interface SiteDetail extends SiteSummary {
+  pages: SitePageItem[];
+  page_total: number;
+}
+
+export interface SiteListResponse {
+  items: SiteSummary[];
+  total: number;
+}
+
+export interface SiteCrawlRequest {
+  max_depth?: number;
+  max_urls?: number;
+}
+
+export interface SiteCrawlSummary {
+  id: string;
+  site_id: string;
+  status: SiteCrawlStatus;
+  max_depth: number;
+  max_urls: number;
+  discovered: number;
+  crawled: number;
+  skipped: number;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SiteOverview {
+  site_id: string;
+  name: string;
+  domain: string;
+  page_count: number;
+  issue_page_count: number;
+  average_score: number | null;
+  grade: Grade | null;
+  last_crawled_at: string | null;
+  updated_at: string;
+}
+
+// 改写与发布（契约 1.5.0：rewrites）
+export type RewriteMethod =
+  | "cite_sources"
+  | "quotation_addition"
+  | "statistics_addition"
+  | "fluency_optimization"
+  | "authoritative_tone"
+  | "technical_terms"
+  | "easy_to_understand"
+  | "unique_words"
+  | "keyword_stuffing";
+
+export type RewriteStatus = "draft" | "adopted" | "rejected" | "published";
+export type RewriteExportFormat = "markdown" | "html" | "patch";
+export type RewritePublishMethod = "webhook" | "file_export";
+export type RewritePublishStatus = "succeeded" | "failed";
+
+export interface RewriteRuleDelta {
+  rule_id: string;
+  rule_name: string;
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface RewriteRescore {
+  before_score: number;
+  after_score: number;
+  delta: number;
+  before_grade: Grade;
+  after_grade: Grade;
+  rules_version: string;
+}
+
+export interface RewriteSummary {
+  id: string;
+  source_type: "audit" | "page";
+  audit_id: string | null;
+  page_url: string | null;
+  site_id: string | null;
+  status: RewriteStatus;
+  methods: RewriteMethod[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RewriteDetail extends RewriteSummary {
+  original_text: string;
+  rewritten_text: string;
+  diff: string;
+  rule_deltas: RewriteRuleDelta[];
+  rescore: RewriteRescore | null;
+  note: string | null;
+  reviewed_at: string | null;
+  published_at: string | null;
+}
+
+export interface RewriteListResponse {
+  items: RewriteSummary[];
+  total: number;
+}
+
+export interface RewriteUpdateRequest {
+  status: "adopted" | "rejected";
+  note?: string;
+}
+
+export interface RewriteExportResponse {
+  rewrite_id: string;
+  format: RewriteExportFormat;
+  filename: string;
+  content_type: string;
+  content: string;
+}
+
+export interface RewritePublishRequest {
+  method: RewritePublishMethod;
+  webhook_url?: string | null;
+  file_path?: string | null;
+}
+
+export interface RewritePublishResult {
+  rewrite_id: string;
+  method: RewritePublishMethod;
+  status: RewritePublishStatus;
+  target: string;
+  http_status: number | null;
+  artifact_path: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  published_at: string;
+}
+
+// 索引提交（契约 1.5.0：indexing submit / submissions）
+export type IndexingEngine = "indexnow" | "baidu" | "google";
+export type IndexingSubmissionStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
+export type IndexingSubmitItemStatus = "submitted" | "skipped" | "failed";
+
+export interface IndexingSubmitRequest {
+  urls: string[];
+  engine: IndexingEngine;
+  site_url?: string | null;
+}
+
+export interface IndexingSubmitItem {
+  url: string;
+  status: IndexingSubmitItemStatus;
+  http_status: number | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface IndexingSubmitResponse {
+  submission_id: string;
+  engine: IndexingEngine;
+  status: IndexingSubmissionStatus;
+  total: number;
+  submitted: number;
+  failed: number;
+  skipped: number;
+  items: IndexingSubmitItem[];
+  created_at: string;
+}
+
+export interface IndexingSubmissionSummary {
+  id: string;
+  engine: IndexingEngine;
+  site_url: string | null;
+  status: IndexingSubmissionStatus;
+  total: number;
+  submitted: number;
+  failed: number;
+  skipped: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface IndexingSubmissionListResponse {
+  items: IndexingSubmissionSummary[];
+  total: number;
+}
+
+// 竞品对比（契约 1.5.0：measurement competitors）
+export interface CompetitorMetric {
+  name: string;
+  domain: string;
+  mentioned: boolean;
+  mention_count: number;
+  citation_count: number;
+  rank: number | null;
+  visibility: number;
+}
+
+export interface QuestionCompetitorRow {
+  question_id: string;
+  question: string;
+  target: CompetitorMetric;
+  competitors: CompetitorMetric[];
+}
+
+export interface CompetitorsResponse {
+  question_set_id: string;
+  snapshot_id: string | null;
+  target_brand: string;
+  target_domain: string;
+  competitors: string[];
+  rows: QuestionCompetitorRow[];
+  generated_at: string;
+}
+
+// 运维：URL 密封密钥轮换（契约 1.5.0：admin）
+export interface UrlSealRotateRequest {
+  new_key: string;
+  dry_run?: boolean;
+}
+
+export interface UrlSealRotateError {
+  entity_type: "audit" | "scheduled_task";
+  entity_id: string;
+  error_code: string;
+  message: string;
+}
+
+export interface UrlSealRotateResponse {
+  id: string;
+  status: "succeeded" | "failed";
+  dry_run: boolean;
+  rotated: number;
+  failed: number;
+  skipped: number;
+  errors: UrlSealRotateError[];
+  started_at: string;
+  finished_at: string | null;
+}

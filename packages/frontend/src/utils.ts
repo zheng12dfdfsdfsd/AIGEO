@@ -5,12 +5,18 @@ import type {
   AuditStage,
   Dimension,
   Grade,
+  IndexingEngine,
+  IndexingSubmissionStatus,
   MeasurementAnswerItem,
   MeasurementSource,
   MeasurementStatus,
+  RewriteMethod,
+  RewriteStatus,
   ScheduleKind,
   ScheduleStatus,
   Severity,
+  SiteCrawlStatus,
+  SitePageStatus,
 } from "./types";
 
 export const DIMENSION_ORDER: Dimension[] = [
@@ -331,4 +337,83 @@ export function missingPlatformEnvVars(platform: string, reason: string | null):
   }
   return keys;
 }
+
+// 站点（契约 1.5.0）
+export const SITE_PAGE_STATUS_LABELS: Record<SitePageStatus, string> = {
+  pending: "待抓取",
+  crawling: "抓取中",
+  ok: "正常",
+  issue: "有问题",
+  failed: "抓取失败",
+};
+
+export const SITE_CRAWL_STATUS_LABELS: Record<SiteCrawlStatus, string> = {
+  queued: "排队中",
+  running: "抓取中",
+  succeeded: "已完成",
+  failed: "失败",
+};
+
+export function siteStatusClass(status: SitePageStatus): string {
+  switch (status) {
+    case "ok":
+      return "badge badge-ok";
+    case "issue":
+      return "badge status-partial";
+    case "failed":
+      return "badge badge-bad";
+    case "crawling":
+      return "badge status-running";
+    default:
+      return "badge badge-neutral";
+  }
+}
+
+// 改写（契约 1.5.0）
+export const REWRITE_METHOD_LABELS: Record<RewriteMethod, string> = {
+  cite_sources: "引用权威来源",
+  quotation_addition: "嵌入权威引语",
+  statistics_addition: "补充统计数据",
+  fluency_optimization: "优化流畅度",
+  authoritative_tone: "权威语态",
+  technical_terms: "专业术语",
+  easy_to_understand: "通俗易懂",
+  unique_words: "独特词汇",
+  keyword_stuffing: "关键词堆砌",
+};
+
+export const REWRITE_STATUS_LABELS: Record<RewriteStatus, string> = {
+  draft: "待审核",
+  adopted: "已采纳",
+  rejected: "已拒绝",
+  published: "已发布",
+};
+
+export function rewriteStatusClass(status: RewriteStatus): string {
+  switch (status) {
+    case "adopted":
+      return "badge badge-ok";
+    case "rejected":
+      return "badge badge-bad";
+    case "published":
+      return "badge status-running";
+    default:
+      return "badge badge-neutral";
+  }
+}
+
+// 索引提交（契约 1.5.0）
+export const INDEXING_ENGINE_LABELS: Record<IndexingEngine, string> = {
+  indexnow: "IndexNow",
+  baidu: "百度",
+  google: "Google",
+};
+
+export const INDEXING_SUBMISSION_STATUS_LABELS: Record<IndexingSubmissionStatus, string> = {
+  queued: "排队中",
+  running: "提交中",
+  succeeded: "全部成功",
+  partial: "部分成功",
+  failed: "全部失败",
+};
 
