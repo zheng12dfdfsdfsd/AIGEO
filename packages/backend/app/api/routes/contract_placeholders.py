@@ -48,36 +48,3 @@ def delete_alert_channel(channelId: str) -> Response:  # noqa: N803
 @router.post("/alert-channels/{channelId}/test", status_code=status.HTTP_501_NOT_IMPLEMENTED)
 def test_alert_channel(channelId: str) -> Response:  # noqa: N803
     return _pending()
-
-
-@router.post("/sites/{siteId}/static-generate", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def generate_site_artifacts(siteId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.get("/sites/{siteId}/artifacts", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def list_site_artifacts(siteId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.get("/artifacts/{artifactId}", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def get_artifact(artifactId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.get("/artifacts/{artifactId}/download", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def download_artifact(artifactId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.get(
-    "/measurement/question-sets/{questionSetId}/trend",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-)
-def get_question_set_trend(questionSetId: str) -> Response:  # noqa: N803
-    return _pending()
-
-
-@router.get("/indexing/artifacts/download", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def download_indexing_artifacts(site_url: str) -> Response:
-    return _pending()

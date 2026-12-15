@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 from fastapi import APIRouter, BackgroundTasks, Query, Response
 
 from app.api.errors import ApiError
 from app.db.session import session_scope
-from app.measurement import serializers, service, store
+from app.measurement import serializers, service, store, trend
 from app.measurement.competitors import (
     build_competitors_response,
     latest_completed_snapshot,
@@ -25,6 +27,7 @@ from app.measurement.schemas import (
     CompetitorsResponse,
     ManualAnswersRequest,
     MeasurementAnswerListResponse,
+    MeasurementPlatform,
     MeasurementReportResponse,
     MeasurementRunRequest,
     PlatformCapabilityList,
@@ -33,6 +36,7 @@ from app.measurement.schemas import (
     QuestionSetListResponse,
     SnapshotDetail,
     SnapshotSummary,
+    VisibilityTrendResponse,
 )
 from app.measurement.settings import (
     measurement_settings_from_env,
@@ -285,6 +289,52 @@ def get_competitors(
             snapshot=snapshot,
             questions=questions,
         ).model_dump()
+
+
+@router.get(
+    "/question-sets/{questionSetId}/trend",
+    response_model=VisibilityTrendResponse,
+    summary="可见度趋势（按快照时间序列派生，不新建表）",
+)
+def get_question_set_trend(
+    questionSetId: str,
+    platforms: str | None = Query(default=None, description="逗号分隔的平台名"),
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict:
+    supported = set(get_args(MeasurementPlatform))
+    requested = [
+        item.strip().lower()
+        for item in (platforms or "").split(",")
+        if item.strip()
+    ]
+    unknown = [item for item in requested if item not in supported]
+    if unknown:
+        raise ApiError(
+            422,
+            "VALIDATION_ERROR",
+            "不支持的测量平台：" + ", ".join(sorted(set(unknown))),
+        )
+    with session_scope() as session:
+        question_set = _get_question_set(session, questionSetId)
+        selected = list(dict.fromkeys(requested))
+        if not selected:
+            selected = [
+                item
+                for item in trend.available_platforms(session, question_set.id)
+                if item in supported
+            ]
+        items = trend.build_trend(
+            session,
+            question_set_id=question_set.id,
+            platforms=selected,
+            limit=limit,
+        )
+        return {
+            "question_set_id": question_set.id,
+            "platform_filter": selected,
+            "items": items,
+            "total": len(items),
+        }
 
 
 @router.get(

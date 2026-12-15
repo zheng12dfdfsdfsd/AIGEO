@@ -30,6 +30,9 @@ from app.schemas.site import (
 )
 from app.sites.models import Site, SiteCrawl, SitePage
 
+# 断点续爬的最多接管次数：超过后标记失败，避免坏页面无限重排队。
+MAX_CRAWL_RESTARTS = 3
+
 
 class SiteDomainConflict(RuntimeError):
     """域名已被其他站点占用。"""
@@ -352,7 +355,7 @@ def delete_site(session: Session, site: Site) -> None:
 
 
 def mark_stale_crawls(session: Session, stale_seconds: int) -> int:
-    """把长时间未更新的 running 爬取标记失败，释放站点的并发名额。"""
+    """接管长时间未更新的 running 爬取：有游标则按游标续爬，否则标记失败。"""
     cutoff = datetime.now(UTC) - timedelta(seconds=stale_seconds)
     stale = list(
         session.scalars(
@@ -361,14 +364,40 @@ def mark_stale_crawls(session: Session, stale_seconds: int) -> int:
             )
         )
     )
+    recovered = 0
     for crawl in stale:
-        crawl.status = "failed"
-        crawl.error_code = "WORKER_LOST"
-        crawl.error_message = "爬取执行器异常退出，任务终止"
-        crawl.finished_at = datetime.now(UTC)
+        # 最近仍在写页面说明执行器存活（长任务不因 started_at 较早就被误接管）。
+        recent_pages = session.scalar(
+            select(func.count())
+            .select_from(SitePage)
+            .where(
+                SitePage.site_id == crawl.site_id,
+                SitePage.last_crawled_at.is_not(None),
+                SitePage.last_crawled_at >= cutoff,
+            )
+        )
+        if recent_pages:
+            continue
+        cursor = dict(crawl.cursor or {})
+        restarts = int(cursor.get("restarts") or 0)
+        if cursor and restarts < MAX_CRAWL_RESTARTS:
+            # 断点续爬：只重置任务状态，frontier / 已访问集合保留在 cursor 里，
+            # Worker 重新领取后从游标继续，不重抓已完成页面。
+            cursor["restarts"] = restarts + 1
+            crawl.cursor = cursor
+            crawl.status = "queued"
+            crawl.started_at = None
+            crawl.error_code = None
+            crawl.error_message = None
+        else:
+            crawl.status = "failed"
+            crawl.error_code = "WORKER_LOST"
+            crawl.error_message = "爬取执行器异常退出，任务终止"
+            crawl.finished_at = datetime.now(UTC)
+        recovered += 1
     if stale:
         session.flush()
-    return len(stale)
+    return recovered
 
 
 __all__ = [

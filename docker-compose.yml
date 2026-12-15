@@ -27,6 +27,8 @@ x-backend-env: &backend-env
   RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
   # 可执行地址加密密钥：带签名参数的 URL 必须加密落库，API 与 Worker 必须一致
   GEO_URL_SEAL_KEY: ${GEO_URL_SEAL_KEY:-}
+  # 静态产物包目录：按 站点/版本 落盘，api 与 worker 共用持久化卷
+  ARTIFACTS_DIR: ${ARTIFACTS_DIR:-/app/data/artifacts}
   GEO_PLATFORM: ${GEO_PLATFORM:-local}
   GEO_PLATFORM_TIMEOUT_SECONDS: ${GEO_PLATFORM_TIMEOUT_SECONDS:-30}
   GEO_PLATFORM_MAX_TOKENS: ${GEO_PLATFORM_MAX_TOKENS:-900}
@@ -76,6 +78,8 @@ services:
     environment: *backend-env
     ports:
       - "8000:8000"
+    volumes:
+      - aigeo-data:/app/data
     depends_on:
       db:
         condition: service_healthy
@@ -99,6 +103,8 @@ services:
     image: aigeo-backend:local
     command: ["python", "-m", "app.worker"]
     environment: *backend-env
+    volumes:
+      - aigeo-data:/app/data
     depends_on:
       db:
         condition: service_healthy
@@ -124,3 +130,4 @@ services:
 
 volumes:
   pgdata:
+  aigeo-data:
