@@ -61,8 +61,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-API-Token",
+            "Accept",
+            "Origin",
+            "X-Requested-With",
+        ],
     )
     register_exception_handlers(app)
     app.include_router(system.router, prefix=settings.api_prefix)

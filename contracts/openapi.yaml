@@ -1,9 +1,15 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.5.1
+  version: 1.5.2
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
+
+    1.5.2 变更（fix/backend-polish，仅新增，不改既有字段）：
+    - 新增 `GET /sites/{id}/crawls/{crawlId}`：返回爬取任务状态，`POST /sites/{id}/crawl`
+      的 202 `Location` 指向该可达地址；
+    - 概览 `updated_at` 修正为站点与页面聚合结果的最近更新时间；
+    - 新增错误码 `CRAWL_NOT_FOUND`；脱敏 URL 在序列化出口把编码标记还原为 `[REDACTED]`。
 
     1.5.1 变更（feat/backend-complete，仅新增，不改既有字段）：
     - 改写结果新增只读字段 `engine`（`extraction` 抽取式 / `llm` 生成式）：
@@ -1297,6 +1303,37 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/sites/{siteId}/crawls/{crawlId}:
+    get:
+      tags: [sites]
+      operationId: getSiteCrawl
+      summary: 站点爬取任务状态
+      description: 返回 crawl 的 queued/running/succeeded/failed 状态与计数，供 202 Location 轮询。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: crawlId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 爬取任务状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteCrawlSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/v1/sites/{siteId}/overview:
     get:
       tags: [sites]
@@ -1769,7 +1806,7 @@ components:
         - VALIDATION_ERROR / AUDIT_NOT_FOUND / BATCH_NOT_FOUND / AUDIT_NOT_RETRYABLE
         - PLATFORM_NOT_CONFIGURED / QUESTION_SET_NOT_FOUND / SNAPSHOT_NOT_FOUND
         - SCHEDULE_NOT_FOUND / INDEXING_CHECK_NOT_FOUND / ALERT_NOT_FOUND
-        - SITE_NOT_FOUND / SITE_DOMAIN_CONFLICT / CRAWL_ALREADY_RUNNING
+        - SITE_NOT_FOUND / SITE_DOMAIN_CONFLICT / CRAWL_ALREADY_RUNNING / CRAWL_NOT_FOUND
         - REWRITE_NOT_FOUND / REWRITE_SOURCE_REQUIRED / REWRITE_NOT_REVIEWABLE
         - PUBLISH_TARGET_REQUIRED / INDEXING_ENGINE_NOT_CONFIGURED
         - URL_SEAL_KEY_INVALID / URL_SEAL_ROTATE_IN_PROGRESS
@@ -1802,6 +1839,7 @@ components:
         - SITE_NOT_FOUND
         - SITE_DOMAIN_CONFLICT
         - CRAWL_ALREADY_RUNNING
+        - CRAWL_NOT_FOUND
         - REWRITE_NOT_FOUND
         - REWRITE_SOURCE_REQUIRED
         - REWRITE_NOT_REVIEWABLE

@@ -19,6 +19,7 @@ from app.core.pipeline import AuditPipeline
 from app.core.redaction import (
     REDACTED,
     RedactionFilter,
+    display_url,
     install_redaction_filter,
     is_sensitive_key,
     redact_text,
@@ -120,6 +121,32 @@ def test_redact_text_covers_headers_cookies_tokens_and_signatures() -> None:
     redacted = redact_text(text)
     _assert_no_secret(redacted)
     assert REDACTED in redacted
+
+
+def test_display_url_decodes_only_redacted_marker() -> None:
+    url = "https://example.com/a?token=SECRET&next=%2Fpage"
+    # 内部脱敏仍保持编码形态，匹配/存储逻辑不变。
+    assert "%5BREDACTED%5D" in redact_url(url)
+    shown = display_url(url)
+    assert "[REDACTED]" in shown
+    assert "%5BREDACTED%5D" not in shown
+    # 非敏感参数的编码原样保留，不做全局 unquote。
+    assert "next=%2Fpage" in shown
+    assert "%2Fpage" in shown
+
+
+def test_audit_response_shows_readable_redacted_marker(
+    client, sample_site: str
+) -> None:
+    response = client.post(
+        "/api/v1/audits",
+        json={"url": f"{sample_site}/article?token=SECRET&next=%2Fpage"},
+    )
+    assert response.status_code == 202
+    url = response.json()["url"]
+    assert "[REDACTED]" in url
+    assert "%5BREDACTED%5D" not in url
+    assert "next=%2Fpage" in url
 
 
 def test_redact_url_filters_protocol_signature_query_params() -> None:
@@ -559,7 +586,7 @@ def test_single_audit_redacts_url_credentials_everywhere(
         assert "design=keep" in body["url"]
         assert "assign=keep" in body["url"]
         assert "signal=keep" in body["url"]
-        assert "sig=%5BREDACTED%5D" in body["url"]
+        assert "sig=[REDACTED]" in body["url"]
         assert "design=keep" in body["result"]["url"]
         assert "design=keep" in body["result"]["final_url"]
 

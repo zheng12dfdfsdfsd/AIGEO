@@ -67,6 +67,45 @@ def test_competitors_from_manual_snapshot(client) -> None:
     assert competitor["rank"] == 2
 
 
+def test_competitors_overlapping_alias_not_double_counted(client) -> None:
+    created = client.post(
+        "/api/v1/measurement/question-sets",
+        json={
+            "name": "重叠别名",
+            "target_brand": "竞品科技",
+            "target_domain": "jingpin.example",
+            "aliases": ["竞品"],
+            "competitors": [{"brand": "别家", "domains": ["other.example"]}],
+            "questions": [{"text": QUESTION}],
+        },
+    )
+    assert created.status_code == 201
+    question_set_id = created.json()["id"]
+    manual = client.post(
+        f"/api/v1/measurement/question-sets/{question_set_id}/manual-answers",
+        json={
+            "platform": "manual",
+            "answers": [
+                {
+                    "question": QUESTION,
+                    "answer": "竞品科技提供 GEO 平台。",
+                    "citations": ["https://jingpin.example/geo"],
+                }
+            ],
+        },
+    )
+    assert manual.status_code == 201
+
+    body = client.get(
+        f"/api/v1/measurement/question-sets/{question_set_id}/competitors"
+    ).json()
+    target = body["rows"][0]["target"]
+    assert target["mention_count"] == 1
+    assert target["citation_count"] == 1
+    assert target["rank"] == 1
+    assert body["rows"][0]["competitors"][0]["mentioned"] is False
+
+
 def test_competitors_not_found(client) -> None:
     missing = client.get(
         "/api/v1/measurement/question-sets/missing/competitors"

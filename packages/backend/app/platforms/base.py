@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.core.redaction import redact_text, redact_url
+from app.core.redaction import display_url, redact_text
 from app.geo.constants import (
     AI_MAX_TOKENS,
     AI_PLATFORM_TIMEOUT_SECONDS,
@@ -426,6 +426,6 @@ class PlatformRuntime:
             "mode": self.mode,
             "configured": self.configured,
             "model": self.model,
-            "base_url": redact_url(self.base_url),
+            "base_url": display_url(self.base_url),
             "notes": list(self.notes),
         }
