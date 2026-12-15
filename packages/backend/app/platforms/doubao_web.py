@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app.config import settings_env
 from app.core.redaction import redact_text
 from app.platforms.base import (
     CODE_NETWORK,
@@ -106,7 +106,7 @@ class DoubaoWebConfig:
 def doubao_config_from_env(
     env: Mapping[str, str] | None = None, *, timeout: float = 180.0
 ) -> DoubaoWebConfig:
-    source = env if env is not None else os.environ
+    source = env if env is not None else settings_env()
     cookie = source.get("GEO_DOUBAO_WEB_COOKIE", "").strip()
     transport = source.get("GEO_DOUBAO_WEB_TRANSPORT", TRANSPORT_SAMANTHA).strip().lower()
     if transport not in (TRANSPORT_SAMANTHA, TRANSPORT_CHAT):

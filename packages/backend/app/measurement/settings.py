@@ -26,10 +26,10 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from app.config import settings_env
 from app.core.redaction import display_url, redact_text
 from app.measurement.constants import (
     DEFAULT_CALL_DEADLINE_SECONDS,
@@ -117,7 +117,7 @@ def _split_platforms(raw: str) -> tuple[str, ...]:
 def measurement_settings_from_env(
     env: Mapping[str, str] | None = None,
 ) -> MeasurementSettings:
-    source = env if env is not None else os.environ
+    source = env if env is not None else settings_env()
     explicit = _split_platforms(source.get("GEO_MEASUREMENT_PLATFORMS", ""))
     if not explicit:
         default_platform = (source.get("GEO_PLATFORM") or "").strip().lower()

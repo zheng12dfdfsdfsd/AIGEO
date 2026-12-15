@@ -14,7 +14,6 @@ Chat2API（GPL-3.0，国内版字段；其未实现 sign，与本适配器结论
 from __future__ import annotations
 
 import json
-import os
 import time
 import uuid
 from collections.abc import Mapping
@@ -23,6 +22,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app.config import settings_env
 from app.core.redaction import redact_text
 from app.platforms.base import (
     CODE_NETWORK,
@@ -94,7 +94,7 @@ class QwenWebConfig:
 def qwen_config_from_env(
     env: Mapping[str, str] | None = None, *, timeout: float = 180.0
 ) -> QwenWebConfig:
-    source = env if env is not None else os.environ
+    source = env if env is not None else settings_env()
     region = (source.get("GEO_QWEN_WEB_REGION") or REGION_INTL).strip().lower()
     if region not in (REGION_INTL, REGION_CN):
         region = REGION_INTL
