@@ -8,8 +8,8 @@ from openapi_spec_validator import validate
 
 from app.alerts import schemas as alerts
 from app.measurement import schemas as measurement
+from app.schemas import admin, batch, indexing, metrics, rewrite, schedule, site
 from app.schemas import audit as models
-from app.schemas import batch, indexing, metrics, schedule
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
 
@@ -118,6 +118,36 @@ def _properties(spec: dict, name: str) -> set[str]:
         (measurement.QuestionDelta, "QuestionDelta"),
         (measurement.SnapshotComparison, "SnapshotComparison"),
         (measurement.MeasurementReportResponse, "MeasurementReportResponse"),
+        (measurement.CompetitorMetric, "CompetitorMetric"),
+        (measurement.QuestionCompetitorRow, "QuestionCompetitorRow"),
+        (measurement.CompetitorsResponse, "CompetitorsResponse"),
+        (site.SiteCreateRequest, "SiteCreateRequest"),
+        (site.SiteUpdateRequest, "SiteUpdateRequest"),
+        (site.SiteSummary, "SiteSummary"),
+        (site.SitePageItem, "SitePageItem"),
+        (site.SiteDetail, "SiteDetail"),
+        (site.SiteListResponse, "SiteListResponse"),
+        (site.SiteCrawlRequest, "SiteCrawlRequest"),
+        (site.SiteCrawlSummary, "SiteCrawlSummary"),
+        (site.SiteOverview, "SiteOverview"),
+        (rewrite.RewriteCreateRequest, "RewriteCreateRequest"),
+        (rewrite.RewriteRuleDelta, "RewriteRuleDelta"),
+        (rewrite.RewriteRescore, "RewriteRescore"),
+        (rewrite.RewriteSummary, "RewriteSummary"),
+        (rewrite.RewriteDetail, "RewriteDetail"),
+        (rewrite.RewriteListResponse, "RewriteListResponse"),
+        (rewrite.RewriteUpdateRequest, "RewriteUpdateRequest"),
+        (rewrite.RewriteExportResponse, "RewriteExportResponse"),
+        (rewrite.RewritePublishRequest, "RewritePublishRequest"),
+        (rewrite.RewritePublishResult, "RewritePublishResult"),
+        (indexing.IndexingSubmitRequest, "IndexingSubmitRequest"),
+        (indexing.IndexingSubmitItem, "IndexingSubmitItem"),
+        (indexing.IndexingSubmitResponse, "IndexingSubmitResponse"),
+        (indexing.IndexingSubmissionSummary, "IndexingSubmissionSummary"),
+        (indexing.IndexingSubmissionListResponse, "IndexingSubmissionListResponse"),
+        (admin.UrlSealRotateRequest, "UrlSealRotateRequest"),
+        (admin.UrlSealRotateError, "UrlSealRotateError"),
+        (admin.UrlSealRotateResponse, "UrlSealRotateResponse"),
     ],
 )
 def test_contract_matches_pydantic(spec: dict, model, schema_name: str) -> None:

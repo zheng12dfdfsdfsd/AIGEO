@@ -1,11 +1,27 @@
 openapi: 3.1.0
 info:
   title: AIGEO 诊断服务 API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     AIGEO 平台 v1 接口契约（向后兼容扩展）。
 
-    1.4.0 变更（feat/indexing-schedule，仅新增，不改既有字段）：
+    1.5.0 变更（feat/platform-complete，仅新增，不改既有字段）：
+    - 新增站点能力：`/sites`（创建/列表）、`/sites/{id}`（详情含页面清单/更新）、
+      `/sites/{id}/crawl`（站点级多页爬取，202 后台任务）、`/sites/{id}/overview`（聚合概览）；
+    - 新增改写与发布：`/rewrites`（生成/列表）、`/rewrites/{id}`（详情/采纳拒绝）、
+      `/rewrites/{id}/export`（markdown/html/patch）、`/rewrites/{id}/publish`（webhook/文件导出）；
+    - 新增索引提交：`/indexing/submit`（indexnow/baidu/google 逐条结果）、
+      `/indexing/submissions`（提交历史）；
+    - 新增竞品对比：`/measurement/question-sets/{id}/competitors`；
+    - 新增运维：`/admin/url-seal/rotate`（新旧密钥、影响条数、失败条数）；
+    - 新增错误码：`SITE_NOT_FOUND` / `SITE_DOMAIN_CONFLICT` / `CRAWL_ALREADY_RUNNING` /
+      `REWRITE_NOT_FOUND` / `REWRITE_SOURCE_REQUIRED` / `REWRITE_NOT_REVIEWABLE` /
+      `PUBLISH_TARGET_REQUIRED` / `INDEXING_ENGINE_NOT_CONFIGURED` /
+      `URL_SEAL_KEY_INVALID` / `URL_SEAL_ROTATE_IN_PROGRESS`；
+    - 新增表：sites / site_pages / site_crawls / rewrites / rewrite_publications /
+      indexing_submissions / url_seal_rotations（迁移 20261215_0008）。
+      本版本只落契约与数据模型，业务路由由后端按契约实现。
+    - 原有 31 个路径的字段与语义未改动。
     - 新增 JSON-LD 生成接口 `/indexing/json-ld`（Article/FAQPage/Organization/BreadcrumbList）
       与结构校验结果；
     - 新增 sitemap 站点爬取接口 `/indexing/sitemap`（同源、限深限量、遵守 robots）；
@@ -78,6 +94,12 @@ tags:
     description: 定时任务（收录复检、问题集监测）
   - name: alerts
     description: 变化告警（收录状态、诊断分数、可见性指标）
+  - name: sites
+    description: 站点、页面清单、站点级多页爬取与聚合概览
+  - name: rewrites
+    description: 改写生成、采纳/拒绝、导出与发布
+  - name: admin
+    description: 运维操作（URL 密封密钥轮换）
 
 paths:
   /api/v1/health/live:
@@ -1052,6 +1074,582 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/sites:
+    post:
+      tags: [sites]
+      operationId: createSite
+      summary: 创建站点
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SiteCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: 域名已存在（SITE_DOMAIN_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      tags: [sites]
+      operationId: listSites
+      summary: 站点列表
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: tag
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 按标签过滤
+      responses:
+        "200":
+          description: 站点列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/sites/{siteId}:
+    get:
+      tags: [sites]
+      operationId: getSite
+      summary: 站点详情（含页面清单）
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page_limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+          description: 返回的页面条数上限（按最近抓取时间倒序）
+      responses:
+        "200":
+          description: 站点详情与页面清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    patch:
+      tags: [sites]
+      operationId: updateSite
+      summary: 更新站点名称、域名、标签或默认问题集
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SiteUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的站点
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 域名与其他站点冲突（SITE_DOMAIN_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/sites/{siteId}/crawl:
+    post:
+      tags: [sites]
+      operationId: crawlSite
+      summary: 站点级多页爬取（同源、限深限量、遵守 robots，后台任务）
+      description: |
+        入队后返回 202；页面清单在爬取过程中增量更新，
+        进度通过 GET /sites/{id}（页面清单）与 /sites/{id}/overview 观察。
+        同一站点同时只允许一个 queued/running 的爬取任务。
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SiteCrawlRequest"
+      responses:
+        "202":
+          description: 爬取任务已入队
+          headers:
+            Location:
+              schema:
+                type: string
+              description: 爬取任务资源地址
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteCrawlSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 站点已有进行中的爬取任务（CRAWL_ALREADY_RUNNING）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/sites/{siteId}/overview:
+    get:
+      tags: [sites]
+      operationId: getSiteOverview
+      summary: 站点聚合概览（聚合分、页面数、问题页面数）
+      parameters:
+        - name: siteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 站点聚合概览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteOverview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/rewrites:
+    post:
+      tags: [rewrites]
+      operationId: createRewrite
+      summary: 基于诊断或页面生成改写（可选九种方法）
+      description: |
+        `source_type=audit` 时必须提供 `audit_id`；`source_type=page` 时必须提供 `page_url`。
+        同步返回改写文本、统一 diff、逐规则 Δ 与复评分。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewriteCreateRequest"
+      responses:
+        "201":
+          description: 改写结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: 来源参数不完整（REWRITE_SOURCE_REQUIRED）或参数非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      tags: [rewrites]
+      operationId: listRewrites
+      summary: 改写列表
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/RewriteStatus"
+        - name: audit_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: site_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 改写列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/rewrites/{rewriteId}:
+    get:
+      tags: [rewrites]
+      operationId: getRewrite
+      summary: 改写详情
+      parameters:
+        - name: rewriteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 改写详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    patch:
+      tags: [rewrites]
+      operationId: reviewRewrite
+      summary: 采纳或拒绝改写
+      parameters:
+        - name: rewriteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewriteUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的改写详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 已发布的改写不可再变更评审结论（REWRITE_NOT_REVIEWABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/rewrites/{rewriteId}/export:
+    get:
+      tags: [rewrites]
+      operationId: exportRewrite
+      summary: 导出改写（markdown / html / patch）
+      description: 以 JSON 返回文件名、内容类型与正文，前端可直接下载。
+      parameters:
+        - name: rewriteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/RewriteExportFormat"
+      responses:
+        "200":
+          description: 导出内容
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewriteExportResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/rewrites/{rewriteId}/publish:
+    post:
+      tags: [rewrites]
+      operationId: publishRewrite
+      summary: 发布改写（webhook 或文件导出）
+      description: |
+        发布结果同步返回并落库（rewrite_publications）；上游失败时仍返回 200，
+        `status=failed` 且带 `error_code`，便于前端展示与重试。
+      parameters:
+        - name: rewriteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewritePublishRequest"
+      responses:
+        "200":
+          description: 发布结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewritePublishResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 未采纳的改写不可发布（REWRITE_NOT_REVIEWABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 缺少发布目标（PUBLISH_TARGET_REQUIRED）或参数非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/submit:
+    post:
+      tags: [indexing]
+      operationId: submitIndexing
+      summary: 向索引引擎提交 URL（逐条返回结果与错误）
+      description: |
+        引擎适配器见 `INDEXING_ENGINE` 环境变量；未配置凭据时返回 409
+        INDEXING_ENGINE_NOT_CONFIGURED，不产生任何提交记录。
+        单条失败不影响其余 URL，结果整体落库到 indexing_submissions。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexingSubmitRequest"
+      responses:
+        "200":
+          description: 逐条提交结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingSubmitResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: 引擎未配置（INDEXING_ENGINE_NOT_CONFIGURED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/indexing/submissions:
+    get:
+      tags: [indexing]
+      operationId: listIndexingSubmissions
+      summary: 索引提交历史
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: engine
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/IndexingEngine"
+      responses:
+        "200":
+          description: 提交历史
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexingSubmissionListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/measurement/question-sets/{questionSetId}/competitors:
+    get:
+      tags: [measurement]
+      operationId: getQuestionSetCompetitors
+      summary: 目标与竞品在同一问题上的提及、引用、排名对比
+      parameters:
+        - name: questionSetId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: snapshot_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 指定快照；缺省取该问题集最近一次完成的快照
+      responses:
+        "200":
+          description: 竞品对比矩阵
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompetitorsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/admin/url-seal/rotate:
+    post:
+      tags: [admin]
+      operationId: rotateUrlSealKey
+      summary: 轮换 URL 密封密钥（重新加密审计与定时任务的可执行地址）
+      description: |
+        旧密钥由服务端从当前配置读取，请求只传新密钥；
+        响应返回影响条数与失败条数，逐条错误放在 `errors`。
+        `dry_run=true` 只统计不写库。密钥与明文都不落库。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UrlSealRotateRequest"
+      responses:
+        "200":
+          description: 轮换结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UrlSealRotateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: 已有轮换在进行（URL_SEAL_ROTATE_IN_PROGRESS）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: 新密钥格式非法（URL_SEAL_KEY_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
 
 components:
   securitySchemes:
@@ -1135,6 +1733,10 @@ components:
         - VALIDATION_ERROR / AUDIT_NOT_FOUND / BATCH_NOT_FOUND / AUDIT_NOT_RETRYABLE
         - PLATFORM_NOT_CONFIGURED / QUESTION_SET_NOT_FOUND / SNAPSHOT_NOT_FOUND
         - SCHEDULE_NOT_FOUND / INDEXING_CHECK_NOT_FOUND / ALERT_NOT_FOUND
+        - SITE_NOT_FOUND / SITE_DOMAIN_CONFLICT / CRAWL_ALREADY_RUNNING
+        - REWRITE_NOT_FOUND / REWRITE_SOURCE_REQUIRED / REWRITE_NOT_REVIEWABLE
+        - PUBLISH_TARGET_REQUIRED / INDEXING_ENGINE_NOT_CONFIGURED
+        - URL_SEAL_KEY_INVALID / URL_SEAL_ROTATE_IN_PROGRESS
         - UNAUTHORIZED / RATE_LIMITED
         - NOT_FOUND / HTTP_ERROR
       enum:
@@ -1161,6 +1763,16 @@ components:
         - SCHEDULE_NOT_FOUND
         - INDEXING_CHECK_NOT_FOUND
         - ALERT_NOT_FOUND
+        - SITE_NOT_FOUND
+        - SITE_DOMAIN_CONFLICT
+        - CRAWL_ALREADY_RUNNING
+        - REWRITE_NOT_FOUND
+        - REWRITE_SOURCE_REQUIRED
+        - REWRITE_NOT_REVIEWABLE
+        - PUBLISH_TARGET_REQUIRED
+        - INDEXING_ENGINE_NOT_CONFIGURED
+        - URL_SEAL_KEY_INVALID
+        - URL_SEAL_ROTATE_IN_PROGRESS
         - UNAUTHORIZED
         - RATE_LIMITED
         - NOT_FOUND
@@ -3429,3 +4041,759 @@ components:
       properties:
         updated:
           type: integer
+
+    SitePageStatus:
+      type: string
+      enum: [pending, crawling, ok, issue, failed]
+
+    SiteCrawlStatus:
+      type: string
+      enum: [queued, running, succeeded, failed]
+
+    SiteCreateRequest:
+      type: object
+      required: [name, domain]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        domain:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 站点主域名，全局唯一
+        tags:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+          description: 自定义标签
+        default_question_set_id:
+          type: [string, "null"]
+          description: 默认目标问题集；null 表示不设置
+
+    SiteUpdateRequest:
+      type: object
+      description: 只更新显式传入的字段；default_question_set_id 传 null 表示清空
+      properties:
+        name:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 200
+        domain:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 255
+        tags:
+          type: [array, "null"]
+          maxItems: 20
+          items:
+            type: string
+        default_question_set_id:
+          type: [string, "null"]
+
+    SiteSummary:
+      type: object
+      required:
+        - id
+        - name
+        - domain
+        - tags
+        - default_question_set_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        domain:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        default_question_set_id:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SitePageItem:
+      type: object
+      required:
+        - id
+        - site_id
+        - url
+        - title
+        - status
+        - last_score
+        - last_grade
+        - last_crawled_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        title:
+          type: string
+        status:
+          $ref: "#/components/schemas/SitePageStatus"
+        last_score:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 100
+        last_grade:
+          type: [string, "null"]
+          enum: [S, A, B, C, D, null]
+        last_crawled_at:
+          type: [string, "null"]
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SiteDetail:
+      allOf:
+        - $ref: "#/components/schemas/SiteSummary"
+        - type: object
+          required: [pages, page_total]
+          properties:
+            pages:
+              type: array
+              items:
+                $ref: "#/components/schemas/SitePageItem"
+            page_total:
+              type: integer
+
+    SiteListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SiteSummary"
+        total:
+          type: integer
+
+    SiteCrawlRequest:
+      type: object
+      properties:
+        max_depth:
+          type: integer
+          minimum: 0
+          maximum: 5
+          default: 2
+        max_urls:
+          type: integer
+          minimum: 1
+          maximum: 2000
+          default: 200
+
+    SiteCrawlSummary:
+      type: object
+      required:
+        - id
+        - site_id
+        - status
+        - max_depth
+        - max_urls
+        - discovered
+        - crawled
+        - skipped
+        - error_code
+        - error_message
+        - created_at
+        - started_at
+        - finished_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        site_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/SiteCrawlStatus"
+        max_depth:
+          type: integer
+        max_urls:
+          type: integer
+        discovered:
+          type: integer
+        crawled:
+          type: integer
+        skipped:
+          type: integer
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+
+    SiteOverview:
+      type: object
+      required:
+        - site_id
+        - name
+        - domain
+        - page_count
+        - issue_page_count
+        - average_score
+        - grade
+        - last_crawled_at
+        - updated_at
+      properties:
+        site_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        domain:
+          type: string
+        page_count:
+          type: integer
+        issue_page_count:
+          type: integer
+          description: 最近评分低于 60 或抓取失败的页面数
+        average_score:
+          type: [number, "null"]
+        grade:
+          type: [string, "null"]
+        last_crawled_at:
+          type: [string, "null"]
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    RewriteMethod:
+      type: string
+      description: README §2 的九种 GEO 方法，与 app/geo/methods.py 的 method_id 一致
+      enum:
+        - cite_sources
+        - quotation_addition
+        - statistics_addition
+        - fluency_optimization
+        - authoritative_tone
+        - technical_terms
+        - easy_to_understand
+        - unique_words
+        - keyword_stuffing
+
+    RewriteStatus:
+      type: string
+      enum: [draft, adopted, rejected, published]
+
+    RewriteExportFormat:
+      type: string
+      enum: [markdown, html, patch]
+
+    RewritePublishMethod:
+      type: string
+      enum: [webhook, file_export]
+
+    RewritePublishStatus:
+      type: string
+      enum: [succeeded, failed]
+
+    RewriteCreateRequest:
+      type: object
+      required: [source_type]
+      properties:
+        source_type:
+          type: string
+          enum: [audit, page]
+        audit_id:
+          type: [string, "null"]
+          description: source_type=audit 时必填
+        page_url:
+          type: [string, "null"]
+          maxLength: 2048
+          description: source_type=page 时必填
+        site_id:
+          type: [string, "null"]
+          description: 可选，关联到站点
+        methods:
+          type: [array, "null"]
+          maxItems: 9
+          items:
+            $ref: "#/components/schemas/RewriteMethod"
+          description: 缺省为全部九种方法
+
+    RewriteRuleDelta:
+      type: object
+      required: [rule_id, rule_name, before, after, delta]
+      properties:
+        rule_id:
+          type: string
+        rule_name:
+          type: string
+        before:
+          type: integer
+        after:
+          type: integer
+        delta:
+          type: integer
+
+    RewriteRescore:
+      type: object
+      required: [before_score, after_score, delta, before_grade, after_grade, rules_version]
+      properties:
+        before_score:
+          type: integer
+        after_score:
+          type: integer
+        delta:
+          type: integer
+        before_grade:
+          $ref: "#/components/schemas/Grade"
+        after_grade:
+          $ref: "#/components/schemas/Grade"
+        rules_version:
+          type: string
+
+    RewriteSummary:
+      type: object
+      required:
+        - id
+        - source_type
+        - audit_id
+        - page_url
+        - site_id
+        - status
+        - methods
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_type:
+          type: string
+          enum: [audit, page]
+        audit_id:
+          type: [string, "null"]
+        page_url:
+          type: [string, "null"]
+        site_id:
+          type: [string, "null"]
+        status:
+          $ref: "#/components/schemas/RewriteStatus"
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/RewriteMethod"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    RewriteDetail:
+      allOf:
+        - $ref: "#/components/schemas/RewriteSummary"
+        - type: object
+          required:
+            - original_text
+            - rewritten_text
+            - diff
+            - rule_deltas
+            - rescore
+            - note
+            - reviewed_at
+            - published_at
+          properties:
+            original_text:
+              type: string
+            rewritten_text:
+              type: string
+            diff:
+              type: string
+              description: 统一 diff（unified diff）文本
+            rule_deltas:
+              type: array
+              items:
+                $ref: "#/components/schemas/RewriteRuleDelta"
+            rescore:
+              oneOf:
+                - $ref: "#/components/schemas/RewriteRescore"
+                - type: "null"
+            note:
+              type: [string, "null"]
+            reviewed_at:
+              type: [string, "null"]
+              format: date-time
+            published_at:
+              type: [string, "null"]
+              format: date-time
+
+    RewriteListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RewriteSummary"
+        total:
+          type: integer
+
+    RewriteUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [adopted, rejected]
+        note:
+          type: string
+          maxLength: 2000
+          default: ""
+
+    RewriteExportResponse:
+      type: object
+      required: [rewrite_id, format, filename, content_type, content]
+      properties:
+        rewrite_id:
+          type: string
+          format: uuid
+        format:
+          $ref: "#/components/schemas/RewriteExportFormat"
+        filename:
+          type: string
+        content_type:
+          type: string
+        content:
+          type: string
+
+    RewritePublishRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          $ref: "#/components/schemas/RewritePublishMethod"
+        webhook_url:
+          type: [string, "null"]
+          maxLength: 2048
+          description: method=webhook 时必填
+        file_path:
+          type: [string, "null"]
+          maxLength: 1024
+          description: method=file_export 时的目标路径（服务端白名单目录内）
+
+    RewritePublishResult:
+      type: object
+      required:
+        - rewrite_id
+        - method
+        - status
+        - target
+        - http_status
+        - artifact_path
+        - error_code
+        - error_message
+        - published_at
+      properties:
+        rewrite_id:
+          type: string
+          format: uuid
+        method:
+          $ref: "#/components/schemas/RewritePublishMethod"
+        status:
+          $ref: "#/components/schemas/RewritePublishStatus"
+        target:
+          type: string
+        http_status:
+          type: [integer, "null"]
+        artifact_path:
+          type: [string, "null"]
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        published_at:
+          type: string
+          format: date-time
+
+    IndexingEngine:
+      type: string
+      enum: [indexnow, baidu, google]
+
+    IndexingSubmitRequest:
+      type: object
+      required: [urls, engine]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: string
+        engine:
+          $ref: "#/components/schemas/IndexingEngine"
+        site_url:
+          type: [string, "null"]
+          maxLength: 2048
+          description: IndexNow 的 key 文件所在站点，用于校验归属
+
+    IndexingSubmitItem:
+      type: object
+      required: [url, status, http_status, error_code, error_message]
+      properties:
+        url:
+          type: string
+        status:
+          type: string
+          enum: [submitted, skipped, failed]
+        http_status:
+          type: [integer, "null"]
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+
+    IndexingSubmitResponse:
+      type: object
+      required:
+        - submission_id
+        - engine
+        - status
+        - total
+        - submitted
+        - failed
+        - skipped
+        - items
+        - created_at
+      properties:
+        submission_id:
+          type: string
+          format: uuid
+        engine:
+          $ref: "#/components/schemas/IndexingEngine"
+        status:
+          type: string
+          enum: [queued, running, succeeded, partial, failed]
+        total:
+          type: integer
+        submitted:
+          type: integer
+        failed:
+          type: integer
+        skipped:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingSubmitItem"
+        created_at:
+          type: string
+          format: date-time
+
+    IndexingSubmissionSummary:
+      type: object
+      required:
+        - id
+        - engine
+        - site_url
+        - status
+        - total
+        - submitted
+        - failed
+        - skipped
+        - created_at
+        - finished_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        engine:
+          $ref: "#/components/schemas/IndexingEngine"
+        site_url:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [queued, running, succeeded, partial, failed]
+        total:
+          type: integer
+        submitted:
+          type: integer
+        failed:
+          type: integer
+        skipped:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+
+    IndexingSubmissionListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IndexingSubmissionSummary"
+        total:
+          type: integer
+
+    CompetitorMetric:
+      type: object
+      required:
+        - name
+        - domain
+        - mentioned
+        - mention_count
+        - citation_count
+        - rank
+        - visibility
+      properties:
+        name:
+          type: string
+        domain:
+          type: string
+        mentioned:
+          type: boolean
+        mention_count:
+          type: integer
+        citation_count:
+          type: integer
+        rank:
+          type: [integer, "null"]
+        visibility:
+          type: number
+          description: 位置加权可见性（README §1 PWC 口径），0-1
+
+    QuestionCompetitorRow:
+      type: object
+      required: [question_id, question, target, competitors]
+      properties:
+        question_id:
+          type: string
+        question:
+          type: string
+        target:
+          $ref: "#/components/schemas/CompetitorMetric"
+        competitors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompetitorMetric"
+
+    CompetitorsResponse:
+      type: object
+      required:
+        - question_set_id
+        - snapshot_id
+        - target_brand
+        - target_domain
+        - competitors
+        - rows
+        - generated_at
+      properties:
+        question_set_id:
+          type: string
+        snapshot_id:
+          type: [string, "null"]
+        target_brand:
+          type: string
+        target_domain:
+          type: string
+        competitors:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuestionCompetitorRow"
+        generated_at:
+          type: string
+          format: date-time
+
+    UrlSealRotateRequest:
+      type: object
+      required: [new_key]
+      properties:
+        new_key:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: 新的 Fernet 密钥；旧密钥由服务端从当前配置读取
+        dry_run:
+          type: boolean
+          default: false
+
+    UrlSealRotateError:
+      type: object
+      required: [entity_type, entity_id, error_code, message]
+      properties:
+        entity_type:
+          type: string
+          enum: [audit, scheduled_task]
+        entity_id:
+          type: string
+        error_code:
+          type: string
+        message:
+          type: string
+
+    UrlSealRotateResponse:
+      type: object
+      required:
+        - id
+        - status
+        - dry_run
+        - rotated
+        - failed
+        - skipped
+        - errors
+        - started_at
+        - finished_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [succeeded, failed]
+        dry_run:
+          type: boolean
+        rotated:
+          type: integer
+        failed:
+          type: integer
+        skipped:
+          type: integer
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/UrlSealRotateError"
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          format: date-time

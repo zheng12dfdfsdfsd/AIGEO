@@ -34,6 +34,13 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
         "scheduled_task_runs",
         "indexing_checks",
         "alerts",
+        "sites",
+        "site_pages",
+        "site_crawls",
+        "rewrites",
+        "rewrite_publications",
+        "indexing_submissions",
+        "url_seal_rotations",
     } <= tables
 
     audit_columns = {column["name"] for column in inspector.get_columns("audits")}
@@ -86,6 +93,43 @@ def test_upgrade_creates_latest_schema(tmp_path) -> None:
     assert {"target_sealed", "needs_rebuild"} <= {
         column["name"] for column in inspector.get_columns("scheduled_tasks")
     }
+
+    # 0008：站点、改写发布、索引提交与密钥轮换的结构与索引。
+    assert {"name", "domain", "tags", "default_question_set_id"} <= {
+        column["name"] for column in inspector.get_columns("sites")
+    }
+    assert {"url", "title", "status", "last_score", "last_crawled_at"} <= {
+        column["name"] for column in inspector.get_columns("site_pages")
+    }
+    assert {"site_id", "max_depth", "max_urls", "discovered", "crawled", "skipped"} <= {
+        column["name"] for column in inspector.get_columns("site_crawls")
+    }
+    assert {"source_type", "audit_id", "site_id", "methods", "diff", "rule_deltas", "rescore"} <= {
+        column["name"] for column in inspector.get_columns("rewrites")
+    }
+    assert {"rewrite_id", "method", "target", "http_status", "artifact_path"} <= {
+        column["name"] for column in inspector.get_columns("rewrite_publications")
+    }
+    assert {"engine", "site_url", "submitted", "failed", "skipped", "items"} <= {
+        column["name"] for column in inspector.get_columns("indexing_submissions")
+    }
+    assert {"dry_run", "old_key_fingerprint", "new_key_fingerprint", "rotated", "failed"} <= {
+        column["name"] for column in inspector.get_columns("url_seal_rotations")
+    }
+    assert {"uq_sites_domain", "ix_sites_updated_at"} <= {
+        index["name"] for index in inspector.get_indexes("sites")
+    }
+    assert {
+        "ix_site_pages_site_status",
+        "ix_site_pages_site_score",
+    } <= {index["name"] for index in inspector.get_indexes("site_pages")}
+    assert "uq_site_pages_site_url" in {
+        constraint["name"] for constraint in inspector.get_unique_constraints("site_pages")
+    }
+    with create_engine(url).connect() as connection:
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "20261215_0008"
+        )
 
 
 def _alembic_config(url: str) -> Config:
