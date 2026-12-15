@@ -1,5 +1,4 @@
-import { request } from "./client";
-import { devRequest } from "./devMock";
+import { request, requestWithMock } from "./client";
 import type {
   IndexingEngine,
   IndexingSubmissionListResponse,
@@ -284,11 +283,10 @@ export function getIndexingCheck(checkId: string): Promise<IndexingCheckRecord> 
  * - POST /api/v1/indexing/submit：逐条返回结果与错误；
  * - GET /api/v1/indexing/submissions：提交历史。
  *
- * 后端路由未就绪时由 src/api/devMock.ts 统一返回示例数据；
- * 设置 VITE_LIVE_PLATFORM_API=true 后同一函数直接请求真实接口。
+ * 默认走真实接口；仅显式设置 VITE_DEV_MOCK=true 时由 src/api/devMock.ts 提供示例数据。
  */
 export function submitIndexing(payload: IndexingSubmitRequest): Promise<IndexingSubmitResponse> {
-  return devRequest<IndexingSubmitResponse>("/api/v1/indexing/submit", {
+  return requestWithMock<IndexingSubmitResponse>("/api/v1/indexing/submit", {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -301,7 +299,7 @@ export function listIndexingSubmissions(
   const search = new URLSearchParams();
   search.set("limit", String(limit));
   if (engine) search.set("engine", engine);
-  return devRequest<IndexingSubmissionListResponse>(
+  return requestWithMock<IndexingSubmissionListResponse>(
     `/api/v1/indexing/submissions?${search.toString()}`,
   );
 }

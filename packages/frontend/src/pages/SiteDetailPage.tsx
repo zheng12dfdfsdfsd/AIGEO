@@ -4,6 +4,7 @@ import { ArrowLeft, Play, RefreshCw } from "lucide-react";
 import { crawlSite, getSite, getSiteOverview } from "../api/sites";
 import { ApiError, toApiError } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
+import { questionSetPath } from "../router";
 import type { SiteCrawlSummary, SiteDetail, SiteOverview } from "../types";
 import {
   SITE_PAGE_STATUS_LABELS,
@@ -236,6 +237,14 @@ export function SiteDetailPage({ siteId }: Props) {
           <p className="page-subtitle">
             {site.domain}
             {site.tags.length > 0 ? ` · ${site.tags.join(" / ")}` : ""}
+            {site.default_question_set_id ? (
+              <>
+                {" · "}
+                <a className="table-link" href={questionSetPath(site.default_question_set_id)}>
+                  默认问题集
+                </a>
+              </>
+            ) : null}
           </p>
         </div>
         <div className="page-head-actions">
@@ -278,7 +287,7 @@ export function SiteDetailPage({ siteId }: Props) {
           <strong className="stat-value stat-value-sm">
             {formatDateTime(overview.last_crawled_at)}
           </strong>
-          <span className="stat-hint">聚合结果更新于 {formatDateTime(overview.updated_at)}</span>
+          <span className="stat-hint">站点更新于 {formatDateTime(overview.updated_at)}</span>
         </div>
       </div>
 

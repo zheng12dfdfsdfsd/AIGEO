@@ -1,12 +1,10 @@
 /*
  * 开发态示例数据（唯一 mock 边界）。
  *
- * 背景：contracts/openapi.yaml 1.5.0 已冻结站点、改写、索引提交、竞品对比与密钥轮换接口，
- * 但后端业务路由尚未实现（见 ARCHITECTURE.md §1.4 / §16）。为让前端可以先行联调与验收，
- * 这里按契约字段构造示例数据；所有 mock 逻辑、内存状态与示例文案都集中在本文件。
+ * 仅当显式设置 VITE_DEV_MOCK=true 且处于开发模式时，client.requestWithMock 才会动态加载本文件。
+ * 默认走真实接口；生产构建不会包含本文件。
  *
- * 切换真实接口：后端落地后设置 VITE_LIVE_PLATFORM_API=true 即可让本文件直接透传 request，
- * 不需要改动任何页面或 api 模块。生产构建（import.meta.env.DEV=false）始终走真实接口。
+ * 契约版本：contracts/openapi.yaml 1.5.1（rewrites 增加 engine 字段）。
  */
 import type {
   CompetitorsResponse,
@@ -20,11 +18,13 @@ import type {
   RewriteDetail,
   RewriteExportFormat,
   RewriteExportResponse,
+  RewriteCreateRequest,
   RewriteListResponse,
   RewritePublishRequest,
   RewritePublishResult,
   RewriteStatus,
   RewriteSummary,
+  SiteCreateRequest,
   SiteCrawlRequest,
   SiteCrawlSummary,
   SiteDetail,
@@ -36,10 +36,8 @@ import type {
   UrlSealRotateRequest,
   UrlSealRotateResponse,
 } from "../types";
-import { ApiError, request } from "./client";
-
-export const DEV_MOCK_ENABLED =
-  import.meta.env.DEV && import.meta.env.VITE_LIVE_PLATFORM_API !== "true";
+import { ApiError } from "./client";
+import { REWRITE_METHODS } from "../utils";
 
 const API_PREFIX = "/api/v1";
 
@@ -277,6 +275,32 @@ function siteList(params: URLSearchParams): SiteListResponse {
   };
 }
 
+function createSiteMock(body: SiteCreateRequest): SiteSummary {
+  const domain = (body.domain || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    .split("?")[0]
+    .toLowerCase();
+  if (!domain) {
+    throw new ApiError("VALIDATION_ERROR", "域名不能为空");
+  }
+  if (mockSites.some((site) => site.summary.domain.toLowerCase() === domain)) {
+    throw new ApiError("SITE_DOMAIN_CONFLICT", `域名已存在：${domain}`);
+  }
+  const summary: SiteSummary = {
+    id: uid(),
+    name: (body.name || "").trim(),
+    domain,
+    tags: (body.tags ?? []).filter(Boolean).slice(0, 20),
+    default_question_set_id: body.default_question_set_id ?? null,
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  };
+  mockSites.push({ summary, pages: [] });
+  return copy(summary);
+}
+
 function siteOverview(site: MockSite): SiteOverview {
   advanceCrawl(site);
   const scores = site.pages
@@ -353,6 +377,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: SITE_ONE,
     status: "draft",
     methods: ["cite_sources", "statistics_addition", "fluency_optimization", "unique_words"],
+    engine: "extraction",
     created_at: minutesAgo(170),
     updated_at: minutesAgo(170),
     original_text:
@@ -398,6 +423,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: SITE_ONE,
     status: "adopted",
     methods: ["quotation_addition", "authoritative_tone", "technical_terms"],
+    engine: "llm",
     created_at: minutesAgo(320),
     updated_at: minutesAgo(95),
     original_text:
@@ -442,6 +468,7 @@ const REWRITE_RECORDS: RewriteDetail[] = [
     site_id: null,
     status: "published",
     methods: ["easy_to_understand", "fluency_optimization"],
+    engine: "extraction",
     created_at: daysAgo(2),
     updated_at: daysAgo(1),
     original_text:
@@ -484,9 +511,35 @@ function rewriteSummary(item: RewriteDetail): RewriteSummary {
     site_id: item.site_id,
     status: item.status,
     methods: item.methods,
+    engine: item.engine,
     created_at: item.created_at,
     updated_at: item.updated_at,
   };
+}
+
+function createRewriteMock(body: RewriteCreateRequest): RewriteDetail {
+  const template = REWRITE_RECORDS[0];
+  const methods =
+    body.methods && body.methods.length > 0 ? [...body.methods] : [...REWRITE_METHODS];
+  const createdAt = nowIso();
+  const detail: RewriteDetail = {
+    ...copy(template),
+    id: uid(),
+    source_type: body.source_type,
+    audit_id: body.audit_id ?? null,
+    page_url: body.page_url ?? template.page_url,
+    site_id: body.site_id ?? null,
+    status: "draft",
+    methods,
+    engine: "extraction",
+    created_at: createdAt,
+    updated_at: createdAt,
+    note: null,
+    reviewed_at: null,
+    published_at: null,
+  };
+  REWRITE_RECORDS.unshift(detail);
+  return copy(detail);
 }
 
 function rewriteOr404(rewriteId: string): RewriteDetail {
@@ -875,11 +928,7 @@ function rotateSealKey(body: UrlSealRotateRequest): UrlSealRotateResponse {
 
 /* --------------------------------- 路由 ---------------------------------- */
 
-export async function devRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!DEV_MOCK_ENABLED) {
-    return request<T>(path, init);
-  }
-
+export async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
   await delay();
   const url = new URL(path, "http://dev-mock.local");
   const method = (init?.method ?? "GET").toUpperCase();
@@ -896,6 +945,9 @@ export async function devRequest<T>(path: string, init?: RequestInit): Promise<T
   const rewriteDetail = pathname.match(/^\/rewrites\/([^/]+)$/);
   const competitors = pathname.match(/^\/measurement\/question-sets\/([^/]+)\/competitors$/);
 
+  if (pathname === "/sites" && method === "POST") {
+    return createSiteMock(body as unknown as SiteCreateRequest) as T;
+  }
   if (pathname === "/sites" && method === "GET") {
     return siteList(url.searchParams) as T;
   }
@@ -914,6 +966,9 @@ export async function devRequest<T>(path: string, init?: RequestInit): Promise<T
       Math.min(500, Number(url.searchParams.get("page_limit") ?? 200)),
     );
     return sitePayload(siteOr404(decodeURIComponent(siteDetail[1])), pageLimit) as T;
+  }
+  if (pathname === "/rewrites" && method === "POST") {
+    return createRewriteMock(body as unknown as RewriteCreateRequest) as T;
   }
   if (pathname === "/rewrites" && method === "GET") {
     return listRewrites(url.searchParams) as T;

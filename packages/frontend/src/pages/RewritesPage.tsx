@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 
 import { listRewrites } from "../api/rewrites";
 import { ApiError, toApiError } from "../api/client";
+import { RewriteCreateForm } from "../components/RewriteCreateForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
-import { rewritePath } from "../router";
+import { navigate, rewritePath } from "../router";
 import type { RewriteStatus, RewriteSummary } from "../types";
 import {
+  REWRITE_ENGINE_LABELS,
   REWRITE_METHOD_LABELS,
   REWRITE_STATUS_LABELS,
   formatDateTime,
@@ -28,6 +30,7 @@ export function RewritesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,12 +65,28 @@ export function RewritesPage() {
           </p>
         </div>
         <div className="page-head-actions">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => setCreating(true)}
+            disabled={creating}
+          >
+            <Plus className="icon" aria-hidden="true" />
+            发起改写
+          </button>
           <button type="button" className="secondary-button" onClick={reload} disabled={loading}>
             <RefreshCw className="icon" aria-hidden="true" />
             刷新
           </button>
         </div>
       </div>
+
+      {creating ? (
+        <RewriteCreateForm
+          onCancel={() => setCreating(false)}
+          onCreated={(rewrite) => navigate(rewritePath(rewrite.id))}
+        />
+      ) : null}
 
       <div className="list-toolbar">
         <div className="segmented" role="tablist" aria-label="按审核状态筛选">
@@ -106,9 +125,9 @@ export function RewritesPage() {
             title={status === "all" ? "还没有改写" : "该状态下没有改写"}
             description="改写由诊断报告或页面生成；生成后会出现在这里，等待逐条审核。"
             action={
-              <button type="button" className="secondary-button" onClick={reload}>
-                <RefreshCw className="icon" aria-hidden="true" />
-                重新读取
+              <button type="button" className="primary-button" onClick={() => setCreating(true)}>
+                <Plus className="icon" aria-hidden="true" />
+                发起改写
               </button>
             }
           />
@@ -126,6 +145,7 @@ export function RewritesPage() {
                   <th scope="col">来源</th>
                   <th scope="col">目标</th>
                   <th scope="col">改写方法</th>
+                  <th scope="col">引擎</th>
                   <th scope="col">状态</th>
                   <th scope="col">创建于</th>
                   <th scope="col">更新于</th>
@@ -153,6 +173,11 @@ export function RewritesPage() {
                         {item.methods.length > 3 ? (
                           <span className="chip chip-muted">+{item.methods.length - 3}</span>
                         ) : null}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="badge badge-neutral">
+                        {REWRITE_ENGINE_LABELS[item.engine]}
                       </span>
                     </td>
                     <td>

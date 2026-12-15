@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Globe, RefreshCw } from "lucide-react";
+import { Globe, Plus, RefreshCw } from "lucide-react";
 
 import { listSites } from "../api/sites";
 import { ApiError, toApiError } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
-import { questionSetPath, sitePath } from "../router";
+import { SiteCreateForm } from "../components/SiteCreateForm";
+import { navigate, questionSetPath, sitePath } from "../router";
 import type { SiteSummary } from "../types";
 import { formatDateTime } from "../utils";
 
@@ -14,6 +15,7 @@ export function SitesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,12 +50,28 @@ export function SitesPage() {
           </p>
         </div>
         <div className="page-head-actions">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => setCreating(true)}
+            disabled={creating}
+          >
+            <Plus className="icon" aria-hidden="true" />
+            新建站点
+          </button>
           <button type="button" className="secondary-button" onClick={reload} disabled={loading}>
             <RefreshCw className="icon" aria-hidden="true" />
             刷新
           </button>
         </div>
       </div>
+
+      {creating ? (
+        <SiteCreateForm
+          onCancel={() => setCreating(false)}
+          onCreated={(site) => navigate(sitePath(site.id))}
+        />
+      ) : null}
 
       {loading ? (
         <section className="card">
@@ -74,9 +92,9 @@ export function SitesPage() {
             title="还没有站点"
             description="站点创建后会出现在这里，可查看页面清单、聚合概览并发起整站抓取。"
             action={
-              <button type="button" className="secondary-button" onClick={reload}>
-                <RefreshCw className="icon" aria-hidden="true" />
-                重新读取
+              <button type="button" className="primary-button" onClick={() => setCreating(true)}>
+                <Plus className="icon" aria-hidden="true" />
+                新建站点
               </button>
             }
           />

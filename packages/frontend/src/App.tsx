@@ -3,7 +3,7 @@ import { FlaskConical } from "lucide-react";
 
 import { getCapabilities } from "./api/audits";
 import { listAlerts } from "./api/alerts";
-import { DEV_MOCK_ENABLED } from "./api/devMock";
+import { DEV_MOCK_ENABLED } from "./api/client";
 import { AppSidebar } from "./components/AppSidebar";
 import { AlertsPage } from "./pages/AlertsPage";
 import { BatchPage } from "./pages/BatchPage";
@@ -90,7 +90,7 @@ export default function App() {
           <div className="dev-banner" role="status">
             <FlaskConical className="icon" aria-hidden="true" />
             <span>
-              开发环境：站点、改写、索引提交、竞品对比与密钥轮换使用示例数据；后端接口就绪后可切换真实数据。
+              示例数据已开启：站点、改写、索引提交、竞品对比与密钥轮换使用本地示例数据。
             </span>
           </div>
         ) : null}
