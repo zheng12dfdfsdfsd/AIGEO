@@ -154,3 +154,52 @@ class IndexingCheck(BaseModel):
 class IndexingCheckListResponse(BaseModel):
     items: list[IndexingCheck]
     total: int
+
+
+IndexingEngine = Literal["indexnow", "baidu", "google"]
+IndexingSubmitItemStatus = Literal["submitted", "skipped", "failed"]
+IndexingSubmissionStatus = Literal["queued", "running", "succeeded", "partial", "failed"]
+
+
+class IndexingSubmitRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=1000)
+    engine: IndexingEngine
+    site_url: str | None = Field(default=None, max_length=2048)
+
+
+class IndexingSubmitItem(BaseModel):
+    url: str
+    status: IndexingSubmitItemStatus
+    http_status: int | None
+    error_code: str | None
+    error_message: str | None
+
+
+class IndexingSubmitResponse(BaseModel):
+    submission_id: str
+    engine: IndexingEngine
+    status: IndexingSubmissionStatus
+    total: int
+    submitted: int
+    failed: int
+    skipped: int
+    items: list[IndexingSubmitItem]
+    created_at: datetime
+
+
+class IndexingSubmissionSummary(BaseModel):
+    id: str
+    engine: IndexingEngine
+    site_url: str | None
+    status: IndexingSubmissionStatus
+    total: int
+    submitted: int
+    failed: int
+    skipped: int
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class IndexingSubmissionListResponse(BaseModel):
+    items: list[IndexingSubmissionSummary]
+    total: int

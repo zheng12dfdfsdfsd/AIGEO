@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
+from app.admin import models as admin_models  # noqa: F401  运维记录表注册到元数据
 from app.alerts import models as alert_models  # noqa: F401  告警表注册到元数据
 from app.config import get_settings
 from app.db import models  # noqa: F401  确保模型注册到元数据
@@ -12,7 +13,9 @@ from app.db.base import Base
 from app.db.session import prepare_sqlite_dir
 from app.indexing import models as indexing_models  # noqa: F401  收录复检表注册到元数据
 from app.measurement import models as measurement_models  # noqa: F401  测量表注册到元数据
+from app.rewrites import models as rewrite_models  # noqa: F401  改写表注册到元数据
 from app.scheduler import models as scheduler_models  # noqa: F401  定时任务表注册到元数据
+from app.sites import models as site_models  # noqa: F401  站点表注册到元数据
 
 config = context.config
 

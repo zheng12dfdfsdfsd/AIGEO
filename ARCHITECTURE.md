@@ -1,7 +1,7 @@
 # AIGEO 平台架构设计
 
-> 状态：v1.5.0 跨进程 URL 密封 + 调度/告警前端（收录复检历史、定时任务、告警、控制台监测卡）
-> 契约版本：API `v1` / OpenAPI `1.4.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
+> 状态：v1.6.0 平台完整化（站点/改写/索引提交/竞品/密钥轮换的契约与数据模型）
+> 契约版本：API `v1` / OpenAPI `1.5.0`（向后兼容扩展）/ 规则 `1.0.0` / 算法 `1.1.0`
 > 方法论唯一来源：仓库根目录 `README.md`
 > 本文档由架构师维护；接口契约以 `contracts/openapi.yaml` 为准，二者冲突时以契约为准。
 
@@ -41,9 +41,20 @@
 ### 1.4 仍未做
 
 - 真实平台调用需要 Key，默认只跑本地规则；
-- 站点级多页爬取、索引提交；
-- 账号体系；
-- LLM 生成式改写与人工审核发布流。
+- 站点级多页爬取、索引提交、改写发布、竞品对比、密钥轮换：契约与数据模型已冻结（1.5.0 / 迁移 0008），业务路由未实现；
+- 账号体系。
+
+### 1.5 本阶段已落范围（v1.6，仅契约与数据模型）
+
+按「契约先行」推进平台完整化，本阶段只做契约、Pydantic 模型、表结构与迁移，不写业务路由：
+
+- 站点：`sites` / `site_pages` / `site_crawls`，覆盖站点 CRUD、页面清单、站点级多页爬取（同源、限深限量、遵守 robots）与聚合概览；
+- 改写与发布：`rewrites` / `rewrite_publications`，覆盖九种方法改写、diff、逐规则 Δ、复评分、采纳/拒绝、三种导出与 webhook/文件导出发布；
+- 索引提交：`indexing_submissions`，覆盖 IndexNow / 百度 / Google 逐条提交结果与历史；
+- 竞品对比：复用问题集与快照数据，新增 `/measurement/question-sets/{id}/competitors`；
+- 密钥轮换：`url_seal_rotations` + `/admin/url-seal/rotate`，报告影响条数与失败条数。
+
+端点清单与字段以 `contracts/openapi.yaml` 1.5.0 为准；后端与前端按 §16 的分工并行实现。
 
 ---
 
@@ -280,6 +291,22 @@ AIGEO/
 | GET | `/api/v1/measurement/question-sets/{id}/report` | 问题集 × 平台 × 时间矩阵与对比 | 200 |
 | GET | `/api/v1/measurement/snapshots/{id}` | 快照详情与运行指标 | 200 / 404 |
 | GET | `/api/v1/measurement/answers` | 回答原文与引用查询 | 200 |
+| GET | `/api/v1/measurement/question-sets/{id}/competitors` | 目标与竞品的提及/引用/排名对比（1.5.0） | 200 / 404 |
+| POST | `/api/v1/sites` | 创建站点（1.5.0） | 201 / 409 |
+| GET | `/api/v1/sites` | 站点列表（1.5.0） | 200 |
+| GET | `/api/v1/sites/{id}` | 站点详情与页面清单（1.5.0） | 200 / 404 |
+| PATCH | `/api/v1/sites/{id}` | 更新站点（1.5.0） | 200 / 404 / 409 |
+| POST | `/api/v1/sites/{id}/crawl` | 站点级多页爬取（1.5.0，异步） | 202 / 409 |
+| GET | `/api/v1/sites/{id}/overview` | 站点聚合分与问题页面数（1.5.0） | 200 / 404 |
+| POST | `/api/v1/rewrites` | 生成改写：diff、逐规则 Δ、复评分（1.5.0） | 201 / 404 / 422 |
+| GET | `/api/v1/rewrites` | 改写列表（1.5.0） | 200 |
+| GET | `/api/v1/rewrites/{id}` | 改写详情（1.5.0） | 200 / 404 |
+| PATCH | `/api/v1/rewrites/{id}` | 采纳或拒绝（1.5.0） | 200 / 404 / 409 |
+| GET | `/api/v1/rewrites/{id}/export` | 导出 markdown/html/patch（1.5.0） | 200 / 404 / 422 |
+| POST | `/api/v1/rewrites/{id}/publish` | webhook 或文件导出发布（1.5.0） | 200 / 404 / 409 / 422 |
+| POST | `/api/v1/indexing/submit` | 索引提交，逐条结果（1.5.0） | 200 / 409 |
+| GET | `/api/v1/indexing/submissions` | 索引提交历史（1.5.0） | 200 |
+| POST | `/api/v1/admin/url-seal/rotate` | URL 密封密钥轮换（1.5.0） | 200 / 409 / 422 |
 
 ### 7.3 错误信封与错误码
 
@@ -303,6 +330,13 @@ AIGEO/
 | `INTERNAL_ERROR` | 未预期异常（日志保留堆栈，响应不泄露） | 否 |
 | `WORKER_LOST` | Worker 崩溃且重试耗尽 | 否 |
 | `VALIDATION_ERROR` / `AUDIT_NOT_FOUND` | 请求校验失败 / 任务不存在 | 否 |
+| `SITE_NOT_FOUND` / `SITE_DOMAIN_CONFLICT` | 站点不存在 / 域名与其他站点冲突 | 否 |
+| `CRAWL_ALREADY_RUNNING` | 站点已有 queued/running 的爬取任务 | 否 |
+| `REWRITE_NOT_FOUND` / `REWRITE_SOURCE_REQUIRED` | 改写不存在 / 来源参数不完整 | 否 |
+| `REWRITE_NOT_REVIEWABLE` | 已发布的改写不可变更评审结论或再次发布 | 否 |
+| `PUBLISH_TARGET_REQUIRED` | webhook 缺 URL 或文件导出缺路径 | 否 |
+| `INDEXING_ENGINE_NOT_CONFIGURED` | 索引引擎缺凭据，未产生提交记录 | 否 |
+| `URL_SEAL_KEY_INVALID` / `URL_SEAL_ROTATE_IN_PROGRESS` | 新密钥非法 / 已有轮换在执行 | 否 |
 
 ### 7.4 关键字段语义（前端与算法必须对齐）
 
@@ -368,10 +402,17 @@ AIGEO/
 - `scheduled_tasks`：`kind`（indexing_recheck / measurement_monitor）、`target` JSON（脱敏展示值）、`target_sealed`（可执行地址 Fernet 密文，不对外暴露）、`needs_rebuild`（历史明文任务无法还原时禁用并标记重建）、周期、下次执行与租约；
 - `scheduled_task_runs`：每次执行的状态、快照/复检 ID、明细与错误；
 - `alerts`：变化告警（类型、级别、实体、结构化变化与已读时间）；
+- `sites`：站点（名称、域名唯一、标签 JSON、默认目标问题集）；
+- `site_pages`：页面清单（`site_id` + `normalized_url` 唯一、标题、状态、最近评分/等级/抓取时间）；
+- `site_crawls`：站点级多页爬取任务（深度/数量上限、发现/抓取/跳过计数、错误、起止时间）；
+- `rewrites`：改写结果（来源类型与 ID、状态、九种方法、原文/改写文/diff、逐规则 Δ、复评分、评审与发布时间）；
+- `rewrite_publications`：每次发布尝试（webhook/文件导出、目标、HTTP 状态、产物路径、错误）；
+- `indexing_submissions`：索引提交（引擎、站点、状态、总数/成功/失败/跳过、逐条结果 JSON）；
+- `url_seal_rotations`：密钥轮换审计（新旧密钥指纹、影响/失败/跳过条数、逐条错误；不存密钥与明文）；
 - `health_probes`：健康检查写探针。
 
 建表统一走 Alembic（`packages/backend/alembic/versions`），顺序固定为
-`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal → 0007_redact_history`；
+`0001_initial → 0002_job_lease → 0003_measurement → 0004_security → 0005_indexing_schedule → 0006_url_seal → 0007_redact_history → 0008_platform_complete`；
 `init_db()` 与 Docker `migrate` 服务都执行 `upgrade head`，空库与已迁移库可重复执行。
 
 **audit_events**：阶段/状态流水（`audit_id` 外键、`stage`、`status`、`message`、`created_at`），用于问题定位和前端进度。
@@ -557,18 +598,18 @@ make contract
 
 当前进度（final 分支）：
 
-- P1：生成与校验已实现（`/indexing/generate`、`/indexing/validate`），JSON-LD 生成器与索引提交未做；
-- P2：四种 API 平台适配器 + 本地降级、引用抽取与 PWC 已实现；问题集、快照、报告矩阵、人工粘贴回答与前端测量页面已落地；豆包/千问网页版会话适配器为 experimental，签名需从浏览器注入，未在真实账号验证；
-- P3：规则式改写管线与 21 条评测集已完成，LLM 改写与人工审核流未做；
+- P1：生成与校验已实现（`/indexing/generate`、`/indexing/validate`），JSON-LD 生成器已做；索引提交契约与表已就绪（`/indexing/submit`、`indexing_submissions`），路由待后端实现；
+- P2：四种 API 平台适配器 + 本地降级、引用抽取与 PWC 已实现；问题集、快照、报告矩阵、人工粘贴回答与前端测量页面已落地；竞品对比接口契约已冻结，路由待实现；豆包/千问网页版会话适配器为 experimental，签名需从浏览器注入，未在真实账号验证；
+- P3：规则式改写管线与 21 条评测集已完成；改写/发布契约与表已冻结（`/rewrites`、`rewrite_publications`），LLM 改写、审核路由与前端审核页待实现；
 - P4：定时任务已落地（收录复检、问题集监测），告警生成/已读可用；趋势页仍基于诊断记录聚合，独立趋势快照表未做；
-- P5：Alembic 迁移已落地，静态化与分布式限速未做。
+- P5：Alembic 迁移已落地（含 0008），静态化与分布式限速未做；站点级多页爬取的契约与表已就绪，抓取路由待实现。
 
 ---
 
 ## 16. 分工与契约边界
 
-- **后端**：下一阶段优先做索引提交/验证、定时任务、Retry-After 与告警；不得修改 `ScoringInfo` 语义。
-- **前端**：完善九种方法可视化、改写 diff 审核与移动端；只依赖契约，不直接拼后端内部字段。
+- **后端**：优先实现 1.5.0 新增路由——`/sites` 全套（含 `/crawl` 队列任务与 `/overview` 聚合）、`/rewrites`（生成/审核/导出/发布）、`/indexing/submit` 与 `/indexing/submissions`、`/measurement/question-sets/{id}/competitors`、`/admin/url-seal/rotate`；不得修改 `ScoringInfo` 语义。
+- **前端**：新增站点清单与概览、改写 diff 审核与导出/发布、索引提交历史页面；竞品对比接入测量页；只依赖契约，不直接拼后端内部字段。
 - **算法**：扩展 `geo` 方法与 `platforms` 适配器，保持纯函数/可 mock；新增规则必须带 `method_ref`，并同步契约中允许的枚举（如需新增维度先评审）。
 - **测试**：补充平台适配器 mock、抓取异常矩阵、并发队列、前端 E2E；契约测试作为合并门禁。
 - **架构师**：契约变更评审、阶段验收、性能与安全基线。

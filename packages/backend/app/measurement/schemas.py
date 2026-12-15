@@ -396,3 +396,32 @@ class MeasurementReportResponse(BaseModel):
     rows: list[ReportRow]
     aggregates: list[RunMetrics]
     comparison: SnapshotComparison | None
+
+
+class CompetitorMetric(BaseModel):
+    """同一问题上某品牌（目标或竞品）的可见性指标。"""
+
+    name: str
+    domain: str
+    mentioned: bool
+    mention_count: int
+    citation_count: int
+    rank: int | None
+    visibility: float
+
+
+class QuestionCompetitorRow(BaseModel):
+    question_id: str
+    question: str
+    target: CompetitorMetric
+    competitors: list[CompetitorMetric]
+
+
+class CompetitorsResponse(BaseModel):
+    question_set_id: str
+    snapshot_id: str | None
+    target_brand: str
+    target_domain: str
+    competitors: list[str]
+    rows: list[QuestionCompetitorRow]
+    generated_at: datetime
