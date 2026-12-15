@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Play, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 
-import { crawlSite, getSite, getSiteOverview } from "../api/sites";
+import { deleteSite, getSite, getSiteOverview } from "../api/sites";
 import { ApiError, toApiError } from "../api/client";
+import { SiteArtifactsPanel } from "../components/SiteArtifactsPanel";
+import { SiteCrawlForm } from "../components/SiteCrawlForm";
+import { SiteEditForm } from "../components/SiteEditForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
-import { questionSetPath } from "../router";
-import type { SiteCrawlSummary, SiteDetail, SiteOverview } from "../types";
+import { navigate, questionSetPath } from "../router";
+import type { SiteDetail, SiteOverview, SiteSummary } from "../types";
 import {
   SITE_PAGE_STATUS_LABELS,
   formatDateTime,
@@ -13,16 +16,12 @@ import {
   siteStatusClass,
 } from "../utils";
 
-const POLL_INTERVAL_MS = 1500;
-const MAX_POLLS = 40;
 const PAGE_LIMIT_STEP = 200;
 const PAGE_LIMIT_MAX = 500;
 
 interface Props {
   siteId: string;
 }
-
-type CrawlPhase = "idle" | "queued" | "running" | "settled";
 
 export function SiteDetailPage({ siteId }: Props) {
   const [site, setSite] = useState<SiteDetail | null>(null);
@@ -32,15 +31,10 @@ export function SiteDetailPage({ siteId }: Props) {
   const [reloadKey, setReloadKey] = useState(0);
   const [pageLimit, setPageLimit] = useState(PAGE_LIMIT_STEP);
 
-  const [maxDepth, setMaxDepth] = useState(2);
-  const [maxUrls, setMaxUrls] = useState(200);
-  const [crawl, setCrawl] = useState<SiteCrawlSummary | null>(null);
-  const [crawlLoading, setCrawlLoading] = useState(false);
-  const [crawlError, setCrawlError] = useState<ApiError | null>(null);
-  const [crawlPhase, setCrawlPhase] = useState<CrawlPhase>("idle");
-  const [crawlNotice, setCrawlNotice] = useState<string | null>(null);
-  const [crawlDone, setCrawlDone] = useState(false);
-  const [pollError, setPollError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<ApiError | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,73 +57,6 @@ export function SiteDetailPage({ siteId }: Props) {
     };
   }, [siteId, pageLimit, reloadKey]);
 
-  useEffect(() => {
-    if (!crawl || crawlDone || crawl.status === "failed") return;
-    let cancelled = false;
-    let timer = 0;
-    let polls = 0;
-    let lastTotal = -1;
-    let stable = 0;
-
-    const tick = async () => {
-      polls += 1;
-      try {
-        const [detail, summary] = await Promise.all([
-          getSite(siteId, pageLimit),
-          getSiteOverview(siteId),
-        ]);
-        if (cancelled) return;
-        setSite(detail);
-        setOverview(summary);
-        setPollError(null);
-        setCrawlError(null);
-
-        const active = detail.pages.filter(
-          (item) => item.status === "pending" || item.status === "crawling",
-        ).length;
-        if (detail.page_total === lastTotal) stable += 1;
-        else {
-          stable = 0;
-          lastTotal = detail.page_total;
-        }
-
-        if (active > 0) {
-          setCrawlPhase("running");
-          setCrawlNotice(null);
-        } else if (polls >= 2 && stable >= 2) {
-          setCrawlPhase("settled");
-          setCrawlDone(true);
-          setCrawlNotice(
-            `页面清单已更新：共 ${summary.page_count} 个页面，其中 ${summary.issue_page_count} 个页面需要处理。`,
-          );
-          return;
-        }
-
-        if (polls >= MAX_POLLS) {
-          setCrawlPhase("settled");
-          setCrawlDone(true);
-          setCrawlNotice("后台任务仍在进行，页面清单会继续更新，可稍后刷新查看。");
-          return;
-        }
-        timer = window.setTimeout(tick, POLL_INTERVAL_MS);
-      } catch (err) {
-        if (cancelled) return;
-        setPollError(toApiError(err, "读取抓取进度失败").message);
-        if (polls >= MAX_POLLS) {
-          setCrawlDone(true);
-        } else {
-          timer = window.setTimeout(tick, POLL_INTERVAL_MS * 2);
-        }
-      }
-    };
-
-    void tick();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [siteId, pageLimit, crawl, crawlDone]);
-
   const reload = useCallback(() => setReloadKey((value) => value + 1), []);
 
   const activePages = useMemo(
@@ -139,35 +66,26 @@ export function SiteDetailPage({ siteId }: Props) {
     [site],
   );
 
-  async function handleCrawl(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (crawlLoading) return;
-    setCrawlLoading(true);
-    setCrawlError(null);
-    setCrawlNotice(null);
-    setPollError(null);
-    setCrawlDone(false);
-    setCrawlPhase("queued");
+  function handleSaved(updated: SiteSummary) {
+    setSite((previous) => (previous ? { ...previous, ...updated } : previous));
+    setEditing(false);
+    reload();
+  }
+
+  async function handleDelete() {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      const limit = Math.min(2000, Math.max(1, Math.round(maxUrls) || 200));
-      const summary = await crawlSite(siteId, { max_depth: maxDepth, max_urls: limit });
-      setMaxUrls(limit);
-      setCrawl(summary);
-      setCrawlPhase("queued");
-      setCrawlNotice("抓取任务已入队，页面清单会在抓取过程中自动更新。");
+      await deleteSite(siteId);
+      navigate("#/sites");
     } catch (err) {
-      const apiError = toApiError(err, "发起站点抓取失败");
-      setCrawlError(apiError);
-      if (apiError.code !== "CRAWL_ALREADY_RUNNING") {
-        setCrawl(null);
-        setCrawlPhase("idle");
-      }
-    } finally {
-      setCrawlLoading(false);
+      setDeleteError(toApiError(err, "删除站点失败"));
+      setDeleting(false);
     }
   }
 
-  if (loading) {
+  if (loading && !site) {
     return (
       <div className="stack">
         <BackLink />
@@ -210,21 +128,6 @@ export function SiteDetailPage({ siteId }: Props) {
     );
   }
 
-  const crawlFailed = crawl?.status === "failed";
-  const crawlBadge = crawlFailed
-    ? { className: "badge badge-bad", label: "抓取失败" }
-    : crawlPhase === "running"
-      ? { className: "badge status-running", label: "抓取中" }
-      : crawlPhase === "settled"
-        ? { className: "badge badge-ok", label: "页面清单已更新" }
-        : crawlPhase === "queued"
-          ? { className: "badge status-queued", label: "排队中" }
-          : { className: "badge badge-neutral", label: "未开始" };
-  const progress =
-    crawlPhase === "queued" || site.page_total === 0
-      ? 0
-      : Math.round(((site.page_total - activePages) / site.page_total) * 100);
-
   return (
     <div className="stack">
       <div className="page-head">
@@ -248,12 +151,28 @@ export function SiteDetailPage({ siteId }: Props) {
           </p>
         </div>
         <div className="page-head-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              setEditing((value) => !value);
+              setConfirmDelete(false);
+            }}
+            disabled={loading}
+          >
+            <PencilLine className="icon" aria-hidden="true" />
+            {editing ? "取消编辑" : "编辑站点"}
+          </button>
           <button type="button" className="secondary-button" onClick={reload} disabled={loading}>
             <RefreshCw className="icon" aria-hidden="true" />
             刷新
           </button>
         </div>
       </div>
+
+      {editing ? (
+        <SiteEditForm site={site} onCancel={() => setEditing(false)} onSaved={handleSaved} />
+      ) : null}
 
       <div className="stat-row">
         <div className="stat">
@@ -291,117 +210,14 @@ export function SiteDetailPage({ siteId }: Props) {
         </div>
       </div>
 
-      <section className="card" aria-label="发起站点抓取">
-        <header className="card-header">
-          <h2>发起站点抓取</h2>
-          <span className="muted small">同源、限深限量，并遵守站点 robots 规则</span>
-        </header>
-        <form className="crawl-form" onSubmit={handleCrawl}>
-          <div className="field">
-            <label className="field-label" htmlFor="crawl-depth">
-              抓取深度
-            </label>
-            <select
-              id="crawl-depth"
-              value={maxDepth}
-              onChange={(event) => setMaxDepth(Number(event.target.value))}
-              disabled={crawlLoading}
-            >
-              {[0, 1, 2, 3, 4, 5].map((depth) => (
-                <option key={depth} value={depth}>
-                  {depth === 0 ? "仅首页" : `${depth} 层`}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="crawl-urls">
-              页面数量上限
-            </label>
-            <input
-              id="crawl-urls"
-              type="number"
-              min={1}
-              max={2000}
-              value={maxUrls}
-              onChange={(event) => setMaxUrls(Number(event.target.value))}
-              disabled={crawlLoading}
-            />
-          </div>
-          <button type="submit" className="primary-button" disabled={crawlLoading}>
-            <Play className="icon" aria-hidden="true" />
-            {crawlLoading ? "提交中…" : "开始抓取"}
-          </button>
-        </form>
-        <p className="field-hint">
-          抓取在后台执行，页面清单会随发现结果增量更新；同一站点同时只允许一个进行中的任务。
-        </p>
-
-        {crawlError ? (
-          <div className="alert alert-error" role="alert">
-            <strong>{crawlError.code}</strong>
-            <span>
-              {crawlError.code === "CRAWL_ALREADY_RUNNING"
-                ? "该站点已有进行中的抓取任务，请等待完成后再发起。"
-                : crawlError.message}
-            </span>
-          </div>
-        ) : null}
-
-        {crawl ? (
-          <div className="crawl-panel" aria-live="polite">
-            <div className="crawl-head">
-              <span className={crawlBadge.className}>{crawlBadge.label}</span>
-              <span className="muted small">
-                深度 {crawl.max_depth} · 上限 {crawl.max_urls} 个页面
-              </span>
-            </div>
-            <div className="meter">
-              <span
-                className={`meter-fill ${
-                  crawlFailed
-                    ? "meter-bad"
-                    : crawlPhase === "settled"
-                      ? "meter-ok"
-                      : "meter-running"
-                }`}
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-            <div className="crawl-stats">
-              <span>已发现 {site.page_total} 个页面</span>
-              <span>待抓取 {activePages} 个</span>
-              <span>问题页面 {overview.issue_page_count} 个</span>
-              {crawl.started_at ? <span>开始于 {formatDateTime(crawl.started_at)}</span> : null}
-            </div>
-            {crawlFailed ? (
-              <div className="alert alert-error" role="alert">
-                <strong>{crawl.error_code ?? "CRAWL_FAILED"}</strong>
-                <span>{crawl.error_message ?? "抓取任务失败，请稍后重试"}</span>
-              </div>
-            ) : null}
-            {crawlNotice ? (
-              <div className={`alert ${crawlPhase === "settled" ? "alert-ok" : "alert-warn"}`}>
-                <span>{crawlNotice}</span>
-              </div>
-            ) : null}
-            {pollError ? (
-              <div className="alert alert-warn" role="status">
-                <span>{pollError}</span>
-                <button type="button" className="link-button" onClick={reload}>
-                  重新读取
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
+      <SiteCrawlForm siteId={site.id} onSettled={reload} />
 
       <section className="card" aria-label="页面清单">
         <header className="card-header">
           <h2>页面清单</h2>
           <span className="muted small">
             共 {site.page_total} 个页面，展示 {site.pages.length} 个
+            {activePages > 0 ? ` · ${activePages} 个抓取中` : ""}
           </span>
         </header>
         {site.pages.length === 0 ? (
@@ -469,6 +285,58 @@ export function SiteDetailPage({ siteId }: Props) {
               </div>
             ) : null}
           </>
+        )}
+      </section>
+
+      <SiteArtifactsPanel siteId={site.id} />
+
+      <section className="card" aria-label="删除站点">
+        <header className="card-header">
+          <h2>删除站点</h2>
+          <span className="badge badge-neutral">不可恢复</span>
+        </header>
+        <p className="muted small">
+          删除后页面清单与抓取记录一并移除，关联的改写会保留但不再关联本站点。
+          存在排队或进行中的抓取任务时无法删除。
+        </p>
+        {deleteError ? (
+          <div className="alert alert-error" role="alert">
+            <strong>{deleteError.code}</strong>
+            <span>
+              {deleteError.code === "CRAWL_ALREADY_RUNNING"
+                ? "站点还有进行中的抓取任务，请等待完成后再删除。"
+                : deleteError.message}
+            </span>
+          </div>
+        ) : null}
+        {confirmDelete ? (
+          <div className="alert alert-warn" role="alert">
+            <span>确认删除站点「{site.name}」？该操作不可恢复。</span>
+            <div className="button-row">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleDelete}
+                disabled={deleting}
+              >
+                <Trash2 className="icon" aria-hidden="true" />
+                {deleting ? "删除中…" : "确认删除站点"}
+              </button>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setConfirmDelete(false)}
+                disabled={deleting}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="secondary-button" onClick={() => setConfirmDelete(true)}>
+            <Trash2 className="icon" aria-hidden="true" />
+            删除站点
+          </button>
         )}
       </section>
 

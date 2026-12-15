@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { LoaderCircle, Plus, RefreshCw } from "lucide-react";
+import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import {
   createSchedule,
+  deleteSchedule,
   listSchedules,
   runScheduleNow,
   updateSchedule,
@@ -31,6 +32,9 @@ const MAX_INTERVAL = 2592000;
 
 function targetLabel(item: ScheduleSummary, names: Map<string, string>): string {
   if (item.kind === "indexing_recheck") return item.site_url ?? "—";
+  if (item.kind === "static_generation") {
+    return item.site_id ? `站点 ${item.site_id.slice(0, 8)}` : "—";
+  }
   return item.question_set_id ? names.get(item.question_set_id) ?? item.question_set_id : "—";
 }
 
@@ -57,6 +61,7 @@ export function SchedulesPage() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editInterval, setEditInterval] = useState(MIN_INTERVAL);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [actionId, setActionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -205,8 +210,28 @@ export function SchedulesPage() {
   function startEdit(item: ScheduleSummary) {
     setEditingId(item.id);
     setEditInterval(item.interval_seconds);
+    setConfirmDeleteId(null);
     setActionError(null);
     setNotice(null);
+  }
+
+  async function handleDelete(item: ScheduleSummary) {
+    if (actionId) return;
+    setActionId(item.id);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await deleteSchedule(item.id);
+      setItems((previous) => previous.filter((row) => row.id !== item.id));
+      setTotal((value) => Math.max(0, value - 1));
+      setConfirmDeleteId(null);
+      if (editingId === item.id) setEditingId(null);
+      setNotice(`已删除${SCHEDULE_KIND_LABELS[item.kind]}任务及其执行历史。`);
+    } catch (err) {
+      setActionError(toApiError(err, "删除定时任务失败"));
+    } finally {
+      setActionId(null);
+    }
   }
 
   async function handleSaveInterval(event: FormEvent<HTMLFormElement>, item: ScheduleSummary) {
@@ -513,6 +538,10 @@ export function SchedulesPage() {
                             <span className="cell-url" title={item.site_url ?? ""}>
                               {targetLabel(item, questionSetNames)}
                             </span>
+                          ) : item.kind === "static_generation" ? (
+                            <span className="muted" title={item.site_id ?? ""}>
+                              {targetLabel(item, questionSetNames)}
+                            </span>
                           ) : item.question_set_id ? (
                             <a
                               className="table-link"
@@ -570,9 +599,50 @@ export function SchedulesPage() {
                             <a className="table-link" href={schedulePath(item.id)}>
                               历史
                             </a>
+                            <button
+                              type="button"
+                              className="link-button"
+                              onClick={() => {
+                                setConfirmDeleteId(item.id);
+                                setEditingId(null);
+                              }}
+                              disabled={actionId === item.id}
+                            >
+                              删除
+                            </button>
                           </div>
                         </td>
                       </tr>
+                      {confirmDeleteId === item.id ? (
+                        <tr className="editor-row">
+                          <td colSpan={7}>
+                            <div className="alert alert-warn" role="alert">
+                              <span>
+                                确认删除该{SCHEDULE_KIND_LABELS[item.kind]}任务？执行历史会一并移除，且不可恢复。
+                              </span>
+                              <div className="button-row">
+                                <button
+                                  type="button"
+                                  className="secondary-button"
+                                  onClick={() => handleDelete(item)}
+                                  disabled={actionId === item.id}
+                                >
+                                  <Trash2 className="icon" aria-hidden="true" />
+                                  {actionId === item.id ? "删除中…" : "确认删除"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost-button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  disabled={actionId === item.id}
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
                       {editingId === item.id ? (
                         <tr className="editor-row">
                           <td colSpan={7}>

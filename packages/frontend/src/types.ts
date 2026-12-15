@@ -536,13 +536,27 @@ export interface MeasurementReportResponse {
   comparison: SnapshotComparison | null;
 }
 
-// 定时任务（契约 1.4.0）
-export type ScheduleKind = "indexing_recheck" | "measurement_monitor";
+// 队列指标（契约 1.6.0：metrics）
+export interface QueueMetricsResponse {
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  total: number;
+  retry_count: number;
+  batches_active: number;
+  oldest_queued_at: string | null;
+  generated_at: string;
+}
+
+// 定时任务（契约 1.6.0）
+export type ScheduleKind = "indexing_recheck" | "measurement_monitor" | "static_generation";
 export type ScheduleStatus = "succeeded" | "partial" | "skipped" | "failed";
 
 export interface ScheduleSummary {
   id: string;
   kind: ScheduleKind;
+  site_id: string | null;
   site_url: string | null;
   key_pages: string[];
   question_set_id: string | null;
@@ -588,6 +602,7 @@ export interface ScheduleRunListResponse {
 export interface ScheduleCreateRequest {
   kind: ScheduleKind;
   interval_seconds?: number;
+  site_id?: string | null;
   site_url?: string | null;
   key_pages?: string[];
   question_set_id?: string | null;
@@ -634,9 +649,100 @@ export interface AlertReadAllResponse {
   updated: number;
 }
 
+// 告警外发渠道（契约 1.6.0：alert-channels / deliveries）
+export type AlertChannelKind = "email" | "webhook";
+export type AlertEmailTlsMode = "none" | "starttls" | "ssl";
+export type AlertTestStatus = "succeeded" | "failed";
+export type AlertDeliveryStatus = "pending" | "succeeded" | "failed" | "skipped";
+
+export interface EmailChannelConfig {
+  smtp_host: string;
+  smtp_port?: number;
+  tls_mode?: AlertEmailTlsMode;
+  username?: string | null;
+  password?: string | null;
+  from_address: string;
+  to: string[];
+}
+
+export interface WebhookChannelConfig {
+  url: string;
+  headers?: Record<string, string>;
+  secret?: string | null;
+}
+
+export interface AlertChannelCreateRequest {
+  name: string;
+  kind: AlertChannelKind;
+  enabled?: boolean;
+  email?: EmailChannelConfig | null;
+  webhook?: WebhookChannelConfig | null;
+}
+
+export interface AlertChannelUpdateRequest {
+  name?: string;
+  enabled?: boolean;
+  email?: EmailChannelConfig | null;
+  webhook?: WebhookChannelConfig | null;
+}
+
+export interface AlertChannelSummary {
+  id: string;
+  name: string;
+  kind: AlertChannelKind;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  secret_configured: boolean;
+  secret_fingerprint: string | null;
+  last_tested_at: string | null;
+  last_test_status: AlertTestStatus | null;
+  last_test_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertChannelListResponse {
+  items: AlertChannelSummary[];
+  total: number;
+}
+
+export interface AlertChannelTestResponse {
+  channel_id: string;
+  status: AlertTestStatus;
+  http_status: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  latency_ms: number;
+  attempted_at: string;
+}
+
+export interface AlertDeliveryItem {
+  id: string;
+  alert_id: string;
+  channel_id: string;
+  channel_name: string;
+  status: AlertDeliveryStatus;
+  attempts: number;
+  max_attempts: number;
+  http_status: number | null;
+  smtp_error: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  next_retry_at: string | null;
+  last_attempt_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertDeliveryListResponse {
+  items: AlertDeliveryItem[];
+  total: number;
+}
+
 // 站点（契约 1.6.0：sites）
 export type SitePageStatus = "pending" | "crawling" | "ok" | "issue" | "failed";
 export type SiteCrawlStatus = "queued" | "running" | "succeeded" | "failed";
+export type SiteCrawlMode = "shallow" | "full";
 
 export interface SiteSummary {
   id: string;
@@ -677,9 +783,16 @@ export interface SiteCreateRequest {
   default_question_set_id?: string | null;
 }
 
+export interface SiteUpdateRequest {
+  name?: string | null;
+  domain?: string | null;
+  tags?: string[] | null;
+  default_question_set_id?: string | null;
+}
+
 
 export interface SiteCrawlRequest {
-  mode?: "shallow" | "full";
+  mode?: SiteCrawlMode;
   max_depth?: number;
   max_urls?: number;
   respect_sitemap?: boolean;
@@ -692,7 +805,7 @@ export interface SiteCrawlSummary {
   id: string;
   site_id: string;
   status: SiteCrawlStatus;
-  mode: "shallow" | "full";
+  mode: SiteCrawlMode;
   max_depth: number;
   max_urls: number;
   discovered: number;
@@ -719,6 +832,65 @@ export interface SiteOverview {
   grade: Grade | null;
   last_crawled_at: string | null;
   updated_at: string;
+}
+
+// 静态预生成产物（契约 1.6.0：artifact）
+export type ArtifactStatus = "queued" | "generating" | "ready" | "failed";
+export type ArtifactFileKind =
+  | "llms_txt"
+  | "robots_txt"
+  | "sitemap_xml"
+  | "jsonld"
+  | "markdown"
+  | "manifest";
+
+export interface StaticArtifactFile {
+  path: string;
+  kind: ArtifactFileKind;
+  sha256: string;
+  size: number;
+  source_url: string | null;
+}
+
+export interface StaticArtifactDiffSummary {
+  added: number;
+  removed: number;
+  changed: number;
+  unchanged: number;
+}
+
+export interface StaticArtifactSummary {
+  id: string;
+  site_id: string;
+  status: ArtifactStatus;
+  version: number;
+  file_count: number;
+  total_bytes: number;
+  source_page_count: number;
+  previous_artifact_id: string | null;
+  diff_summary: StaticArtifactDiffSummary | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  ready_at: string | null;
+  updated_at: string;
+}
+
+export interface StaticArtifactDetail extends StaticArtifactSummary {
+  manifest: Record<string, unknown>;
+  files: StaticArtifactFile[];
+}
+
+export interface StaticArtifactListResponse {
+  items: StaticArtifactSummary[];
+  total: number;
+}
+
+export interface StaticGenerateResponse {
+  artifact_id: string;
+  site_id: string;
+  status: ArtifactStatus;
+  created_at: string;
 }
 
 // 改写与发布（契约 1.6.0：rewrites）
@@ -779,6 +951,10 @@ export interface RewriteDetail extends RewriteSummary {
   note: string | null;
   reviewed_at: string | null;
   published_at: string | null;
+  /** engine=llm 时的实际模型名；抽取式为 null。 */
+  llm_model: string | null;
+  /** engine=llm 时的生成耗时（毫秒）；抽取式为 null。 */
+  llm_elapsed_ms: number | null;
 }
 
 export interface RewriteListResponse {
@@ -900,6 +1076,34 @@ export interface CompetitorsResponse {
   competitors: string[];
   rows: QuestionCompetitorRow[];
   generated_at: string;
+}
+
+// 可见度趋势（契约 1.6.0：measurement trend）
+export type MeasurementPlatform =
+  | "local"
+  | "perplexity"
+  | "doubao"
+  | "kimi"
+  | "openai_compatible"
+  | "gemini"
+  | "chatgpt";
+
+export interface VisibilityTrendPoint {
+  snapshot_id: string;
+  captured_at: string;
+  platforms: MeasurementPlatform[];
+  questions_count: number;
+  mention_rate: number;
+  citation_rate: number;
+  visibility: number;
+  avg_rank: number | null;
+}
+
+export interface VisibilityTrendResponse {
+  question_set_id: string;
+  platform_filter: MeasurementPlatform[];
+  items: VisibilityTrendPoint[];
+  total: number;
 }
 
 // 运维：URL 密封密钥轮换（契约 1.6.0：admin）

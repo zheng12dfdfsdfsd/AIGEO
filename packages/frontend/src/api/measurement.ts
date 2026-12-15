@@ -1,6 +1,7 @@
 import type {
   CompetitorsResponse,
   MeasurementAnswerListResponse,
+  MeasurementPlatform,
   MeasurementReportResponse,
   MeasurementRunRequest,
   ManualAnswersRequest,
@@ -10,6 +11,7 @@ import type {
   QuestionSetListResponse,
   SnapshotDetail,
   SnapshotSummary,
+  VisibilityTrendResponse,
 } from "../types";
 import { request, requestWithMock } from "./client";
 
@@ -131,6 +133,23 @@ export function getQuestionSetCompetitors(
   return requestWithMock<CompetitorsResponse>(
     `/api/v1/measurement/question-sets/${encodeURIComponent(questionSetId)}/competitors${buildQuery({
       snapshot_id: snapshotId,
+    })}`,
+  );
+}
+
+/**
+ * 可见度趋势（contracts/openapi.yaml 1.6.0）：
+ * 每个快照一个点，返回 mention_rate / citation_rate / visibility / avg_rank。
+ */
+export function getQuestionSetTrend(
+  questionSetId: string,
+  platforms: MeasurementPlatform[],
+  limit = 20,
+): Promise<VisibilityTrendResponse> {
+  return requestWithMock<VisibilityTrendResponse>(
+    `/api/v1/measurement/question-sets/${encodeURIComponent(questionSetId)}/trend${buildQuery({
+      platforms: platforms.length > 0 ? platforms.join(",") : undefined,
+      limit,
     })}`,
   );
 }

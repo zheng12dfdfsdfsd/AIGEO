@@ -21,6 +21,7 @@ import {
   REWRITE_METHOD_LABELS,
   REWRITE_STATUS_LABELS,
   formatDateTime,
+  formatDurationMs,
   gradeClass,
   rewriteStatusClass,
 } from "../utils";
@@ -237,8 +238,7 @@ export function RewriteDetailPage({ rewriteId }: Props) {
         <header className="card-header">
           <h2>应用的改写方法</h2>
           <span className="muted small">
-            {detail.methods.length} 种方法 · 引擎 {REWRITE_ENGINE_LABELS[detail.engine]} · 规则版本{" "}
-            {detail.rescore?.rules_version ?? "—"}
+            {detail.methods.length} 种方法 · 规则版本 {detail.rescore?.rules_version ?? "—"}
           </span>
         </header>
         <span className="chips">
@@ -248,6 +248,32 @@ export function RewriteDetailPage({ rewriteId }: Props) {
             </span>
           ))}
         </span>
+        <dl className="meta-grid rewrite-engine-meta">
+          <div className="meta-item">
+            <dt>生成引擎</dt>
+            <dd>{REWRITE_ENGINE_LABELS[detail.engine]}</dd>
+          </div>
+          <div className="meta-item">
+            <dt>生成模型</dt>
+            <dd className="break">
+              {detail.llm_model ?? (
+                <span className="muted">
+                  {detail.engine === "llm" ? "未记录" : "规则提取，无模型"}
+                </span>
+              )}
+            </dd>
+          </div>
+          <div className="meta-item">
+            <dt>生成耗时</dt>
+            <dd>
+              {detail.llm_elapsed_ms === null ? (
+                <span className="muted">—</span>
+              ) : (
+                formatDurationMs(detail.llm_elapsed_ms)
+              )}
+            </dd>
+          </div>
+        </dl>
       </section>
 
       <section className="card" aria-label="原文与改写对比">

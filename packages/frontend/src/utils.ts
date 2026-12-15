@@ -1,6 +1,11 @@
 import type {
+  AlertChannelKind,
+  AlertDeliveryStatus,
   AlertKind,
   AlertSeverity,
+  AlertTestStatus,
+  ArtifactFileKind,
+  ArtifactStatus,
   AuditStatus,
   AuditStage,
   Dimension,
@@ -195,6 +200,8 @@ const PLATFORM_LABELS: Record<string, string> = {
   doubao_web: "豆包网页版",
   qwen_web: "千问网页版",
   openai_compatible: "OpenAI 兼容",
+  gemini: "Gemini",
+  chatgpt: "ChatGPT",
   local: "本地规则",
   manual: "人工粘贴",
 };
@@ -267,6 +274,7 @@ export function formatDuration(start: string | null, finish: string | null): str
 export const SCHEDULE_KIND_LABELS: Record<ScheduleKind, string> = {
   indexing_recheck: "收录复检",
   measurement_monitor: "问题集监测",
+  static_generation: "静态产物再生成",
 };
 
 export const SCHEDULE_STATUS_LABELS: Record<ScheduleStatus, string> = {
@@ -370,6 +378,33 @@ export function siteStatusClass(status: SitePageStatus): string {
   }
 }
 
+export function crawlStatusClass(status: SiteCrawlStatus): string {
+  switch (status) {
+    case "succeeded":
+      return "badge badge-ok";
+    case "failed":
+      return "badge badge-bad";
+    case "running":
+      return "badge status-running";
+    default:
+      return "badge status-queued";
+  }
+}
+
+/** 跳过原因分桶，键与契约 skipped_reasons 一致。 */
+export const CRAWL_SKIP_REASON_LABELS: Record<string, string> = {
+  robots: "robots 禁止",
+  non_html: "非 HTML 页面",
+  limit: "超出数量上限",
+  duplicate: "重复地址",
+  offsite: "跨域地址",
+  http_error: "请求失败",
+};
+
+export function crawlSkipReasonLabel(reason: string): string {
+  return CRAWL_SKIP_REASON_LABELS[reason] ?? reason;
+}
+
 // 改写（契约 1.6.0）
 export const REWRITE_ENGINE_LABELS: Record<RewriteEngine, string> = {
   extraction: "规则提取",
@@ -423,5 +458,66 @@ export const INDEXING_SUBMISSION_STATUS_LABELS: Record<IndexingSubmissionStatus,
   succeeded: "全部成功",
   partial: "部分成功",
   failed: "全部失败",
+};
+
+// 静态产物（契约 1.6.0：artifact）
+export const ARTIFACT_STATUS_LABELS: Record<ArtifactStatus, string> = {
+  queued: "排队中",
+  generating: "生成中",
+  ready: "已就绪",
+  failed: "生成失败",
+};
+
+export const ARTIFACT_FILE_KIND_LABELS: Record<ArtifactFileKind, string> = {
+  llms_txt: "llms.txt",
+  robots_txt: "robots.txt",
+  sitemap_xml: "sitemap.xml",
+  jsonld: "JSON-LD",
+  markdown: "Markdown 镜像",
+  manifest: "清单文件",
+};
+
+export function artifactStatusClass(status: ArtifactStatus): string {
+  switch (status) {
+    case "ready":
+      return "badge badge-ok";
+    case "failed":
+      return "badge badge-bad";
+    case "generating":
+      return "badge status-running";
+    default:
+      return "badge status-queued";
+  }
+}
+
+// 告警外发渠道（契约 1.6.0）
+export const ALERT_CHANNEL_KIND_LABELS: Record<AlertChannelKind, string> = {
+  email: "邮件（SMTP）",
+  webhook: "Webhook",
+};
+
+export const ALERT_DELIVERY_STATUS_LABELS: Record<AlertDeliveryStatus, string> = {
+  pending: "待重试",
+  succeeded: "已送达",
+  failed: "失败",
+  skipped: "已跳过",
+};
+
+export function deliveryStatusClass(status: AlertDeliveryStatus): string {
+  switch (status) {
+    case "succeeded":
+      return "badge badge-ok";
+    case "failed":
+      return "badge badge-bad";
+    case "pending":
+      return "badge status-queued";
+    default:
+      return "badge badge-neutral";
+  }
+}
+
+export const ALERT_TEST_STATUS_LABELS: Record<AlertTestStatus, string> = {
+  succeeded: "测试成功",
+  failed: "测试失败",
 };
 

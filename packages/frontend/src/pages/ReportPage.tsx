@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 
+import { createAudit } from "../api/audits";
+import { ApiError, toApiError } from "../api/client";
 import { DimensionScores } from "../components/DimensionScores";
 import { FeatureGrid } from "../components/FeatureGrid";
 import { FetchPanel } from "../components/FetchPanel";
@@ -11,6 +13,7 @@ import { RuleBreakdown } from "../components/RuleBreakdown";
 import { ScoreCard } from "../components/ScoreCard";
 import { EmptyState, ErrorState, LoadingState } from "../components/StateViews";
 import { useAuditDetail } from "../hooks/useAuditDetail";
+import { navigate, reportPath } from "../router";
 import type { Dimension } from "../types";
 import {
   DIMENSION_LABELS,
@@ -27,10 +30,26 @@ interface Props {
 export function ReportPage({ auditId }: Props) {
   const { detail, loading, error, reload } = useAuditDetail(auditId);
   const [filter, setFilter] = useState<DimensionFilter>("all");
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<ApiError | null>(null);
 
   useEffect(() => {
     setFilter("all");
+    setRetryError(null);
   }, [auditId]);
+
+  async function handleRetry() {
+    if (!detail || retrying) return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const created = await createAudit(detail.url);
+      navigate(reportPath(created.id));
+    } catch (err) {
+      setRetryError(toApiError(err, "重新发起诊断失败"));
+      setRetrying(false);
+    }
+  }
 
   const breakdown = detail?.result?.scoring.breakdown ?? [];
   const issues = detail?.result?.scoring.issues ?? [];
@@ -169,8 +188,24 @@ export function ReportPage({ auditId }: Props) {
             title="本次诊断未能完成"
             code={detail.error?.code}
             message={detail.error?.message ?? "任务执行失败，请确认页面地址可正常访问后重试。"}
-            onRetry={reload}
+            onRetry={handleRetry}
+            action={
+              <a className="secondary-button" href="#/console">
+                返回控制台
+              </a>
+            }
           />
+          {retrying ? (
+            <p className="inline-loading">正在按原地址重新发起诊断…</p>
+          ) : (
+            <p className="muted small">「重试」会按原地址创建一条新的诊断任务，并跳转到新报告。</p>
+          )}
+          {retryError ? (
+            <div className="alert alert-error" role="alert">
+              <strong>{retryError.code}</strong>
+              <span>{retryError.message}</span>
+            </div>
+          ) : null}
         </section>
       ) : null}
 

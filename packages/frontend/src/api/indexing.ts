@@ -1,4 +1,4 @@
-import { request, requestWithMock } from "./client";
+import { request, requestBinary, requestWithMock, type BinaryDownload } from "./client";
 import type {
   IndexingEngine,
   IndexingSubmissionListResponse,
@@ -302,4 +302,17 @@ export function listIndexingSubmissions(
   return requestWithMock<IndexingSubmissionListResponse>(
     `/api/v1/indexing/submissions?${search.toString()}`,
   );
+}
+
+/**
+ * 三类收录文件打包下载（contracts/openapi.yaml 1.6.0）：
+ * GET /api/v1/indexing/artifacts/download 直接返回 zip，前端不再自行拼接 Blob。
+ */
+export function downloadIndexingArtifacts(
+  siteInput: string,
+  files: IndexingFileKey[] = ["llms", "sitemap", "robots"],
+): Promise<BinaryDownload> {
+  const search = new URLSearchParams({ site_url: siteInput.trim() });
+  if (files.length > 0) search.set("files", files.join(","));
+  return requestBinary(`/api/v1/indexing/artifacts/download?${search.toString()}`);
 }

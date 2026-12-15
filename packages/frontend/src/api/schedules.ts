@@ -5,7 +5,7 @@ import type {
   ScheduleSummary,
   ScheduleUpdateRequest,
 } from "../types";
-import { request } from "./client";
+import { request, requestVoid } from "./client";
 
 /**
  * 定时任务接口客户端（contracts/openapi.yaml 1.4.0）：
@@ -50,6 +50,13 @@ export function runScheduleNow(scheduleId: string): Promise<ScheduleSummary> {
     `/api/v1/schedules/${encodeURIComponent(scheduleId)}/run`,
     { method: "POST" },
   );
+}
+
+/** 删除定时任务及其执行历史（204）。 */
+export function deleteSchedule(scheduleId: string): Promise<void> {
+  return requestVoid(`/api/v1/schedules/${encodeURIComponent(scheduleId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function listScheduleRuns(

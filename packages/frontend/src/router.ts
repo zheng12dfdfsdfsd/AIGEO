@@ -15,6 +15,7 @@ export type PageKey =
   | "schedules"
   | "schedule-detail"
   | "alerts"
+  | "alert-channels"
   | "ops"
   | "measurement-platforms"
   | "measurement-questions"
@@ -28,6 +29,7 @@ export type MeasurementView =
   | "answers"
   | "manual"
   | "compare"
+  | "trend"
   | "competitors";
 
 export interface Route {
@@ -50,6 +52,7 @@ const MEASUREMENT_VIEWS: MeasurementView[] = [
   "answers",
   "manual",
   "compare",
+  "trend",
   "competitors",
 ];
 
@@ -119,6 +122,9 @@ function parseHash(hash: string): Route {
       }
       return { ...EMPTY_ROUTE, page: "schedules" };
     case "alerts":
+      if (parts[1] === "channels") {
+        return { ...EMPTY_ROUTE, page: "alert-channels" };
+      }
       return { ...EMPTY_ROUTE, page: "alerts" };
     case "measurement":
       return parseMeasurement(parts);
@@ -165,6 +171,10 @@ export function sitePath(siteId: string): string {
 
 export function rewritePath(rewriteId: string): string {
   return `#/rewrites/${rewriteId}`;
+}
+
+export function alertChannelsPath(): string {
+  return "#/alerts/channels";
 }
 
 export function questionSetsPath(): string {

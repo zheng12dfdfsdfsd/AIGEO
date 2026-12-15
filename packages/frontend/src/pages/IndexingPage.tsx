@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, CircleX, RefreshCw, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleX, Download, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
 
 import {
+  downloadIndexingArtifacts,
   fetchIndexingReport,
   INDEXING_CHECK_STATUS_LABELS,
   listIndexingChecks,
@@ -10,7 +11,7 @@ import {
   type IndexingFileKey,
   type IndexingReport,
 } from "../api/indexing";
-import { ApiError, toApiError } from "../api/client";
+import { ApiError, saveDownload, toApiError } from "../api/client";
 import { IndexingCheckTable } from "../components/IndexingCheckTable";
 import { IndexingFileCard } from "../components/IndexingFileCard";
 import { IndexingSearchForm } from "../components/IndexingSearchForm";
@@ -45,6 +46,8 @@ export function IndexingPage() {
   const [rechecking, setRechecking] = useState(false);
   const [recheckError, setRecheckError] = useState<ApiError | null>(null);
   const [recheckNotice, setRecheckNotice] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<ApiError | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,6 +115,21 @@ export function IndexingPage() {
     setChecksReload((value) => value + 1);
     setRecheckNotice(null);
     setRecheckError(null);
+  }
+
+  async function handleDownloadAll() {
+    const target = site.trim();
+    if (!target || downloading) return;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const file = await downloadIndexingArtifacts(target);
+      saveDownload(file, "indexing-artifacts.zip");
+    } catch (err) {
+      setDownloadError(toApiError(err, "下载收录文件失败"));
+    } finally {
+      setDownloading(false);
+    }
   }
 
   const passCount = report?.checks.filter((check) => check.level === "pass").length ?? 0;
@@ -272,23 +290,44 @@ export function IndexingPage() {
           <section className="card" aria-label="收录文件建议">
             <header className="card-header">
               <h2>文件建议</h2>
-              <div className="segmented" role="tablist" aria-label="选择文件">
-                {report.files.map((file) => (
-                  <button
-                    key={file.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={currentFile?.key === file.key}
-                    className={`segmented-item ${
-                      currentFile?.key === file.key ? "segmented-item-active" : ""
-                    }`}
-                    onClick={() => setActiveFile(file.key)}
-                  >
-                    {FILE_LABELS[file.key]}
-                  </button>
-                ))}
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={handleDownloadAll}
+                  disabled={downloading || !site.trim()}
+                >
+                  {downloading ? (
+                    <LoaderCircle className="icon state-icon-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="icon" aria-hidden="true" />
+                  )}
+                  {downloading ? "打包中…" : "下载全部（zip）"}
+                </button>
+                <div className="segmented" role="tablist" aria-label="选择文件">
+                  {report.files.map((file) => (
+                    <button
+                      key={file.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={currentFile?.key === file.key}
+                      className={`segmented-item ${
+                        currentFile?.key === file.key ? "segmented-item-active" : ""
+                      }`}
+                      onClick={() => setActiveFile(file.key)}
+                    >
+                      {FILE_LABELS[file.key]}
+                    </button>
+                  ))}
+                </div>
               </div>
             </header>
+            {downloadError ? (
+              <div className="alert alert-error" role="alert">
+                <strong>{downloadError.code}</strong>
+                <span>{downloadError.message}</span>
+              </div>
+            ) : null}
             {currentFile ? <IndexingFileCard file={currentFile} /> : null}
           </section>
 
