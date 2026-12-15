@@ -392,7 +392,8 @@ async def run_generation(artifact_id: str, settings: Settings | None = None) -> 
 
         base = artifact_base_dir(settings, str(site_id), version)
         _write_files(base, all_files)
-        diff = _diff_summary(descriptors, previous_files)
+        # 首个版本没有基线，差异摘要保持为空，前端据此展示「无可比基线」。
+        diff = _diff_summary(descriptors, previous_files) if previous else None
 
         with session_scope() as session:
             artifact = session.get(StaticArtifact, artifact_id)
