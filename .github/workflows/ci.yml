@@ -89,7 +89,9 @@ jobs:
         run: npm run e2e
         env:
           CI: "true"
-      - name: 上传失败证据（trace / 截图 / 运行栈日志）
+      - name: 校验无 skipped 用例（站点/改写/索引提交/竞品必须在门禁内）
+        run: node e2e/support/check-skips.mjs e2e/report/junit.xml
+      - name: 上传失败证据（trace / 截图 / 运行栈日志 / 发布产物）
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -97,5 +99,6 @@ jobs:
           path: |
             e2e/report
             e2e/.tmp/logs
+            e2e/.tmp/published
           retention-days: 7
           if-no-files-found: warn

@@ -5,9 +5,11 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 
 export interface StackInfo {
   apiUrl: string;
+  apiNoCredsUrl: string;
   webUrl: string;
   siteUrl: string;
   siteRoot: string;
+  publishDir: string;
   dbPath: string;
   logsDir: string;
 }
@@ -22,18 +24,36 @@ export function stack(): StackInfo {
   return cached;
 }
 
-export const test = base.extend<{ consoleErrors: string[] }>({
-  /** 每个用例自动收集控制台 error 与未捕获异常，结束时硬断言为 0。 */
-  consoleErrors: [
+export interface ConsoleGuard {
+  readonly errors: string[];
+  /** 显式声明本用例故意触发的 HTTP 错误码；仅忽略对应资源加载错误。 */
+  allowHttpStatus: (status: number) => void;
+}
+
+export const test = base.extend<{ consoleGuard: ConsoleGuard }>({
+  /**
+   * 每个用例自动收集控制台 error 与未捕获异常，结束时硬断言为 0。
+   * 失败路径用例需先 allowHttpStatus(409/404)，避免把故意触发的响应计入。
+   */
+  consoleGuard: [
     async ({ page }, use) => {
       const errors: string[] = [];
+      const allowed = new Set<number>();
+      const isExpectedHttpError = (text: string) => {
+        const match = text.match(
+          /Failed to load resource: the server responded with a status of (\d{3})/,
+        );
+        return match ? allowed.has(Number(match[1])) : false;
+      };
       page.on("console", (message) => {
-        if (message.type() === "error") errors.push(`[console.error] ${message.text()}`);
+        if (message.type() === "error" && !isExpectedHttpError(message.text())) {
+          errors.push(`[console.error] ${message.text()}`);
+        }
       });
       page.on("pageerror", (error) => {
         errors.push(`[pageerror] ${error.message}`);
       });
-      await use(errors);
+      await use({ errors, allowHttpStatus: (status: number) => allowed.add(status) });
       expect(errors, `页面控制台必须 0 error，实际捕获：\n${errors.join("\n")}`).toEqual([]);
     },
     { auto: true },
@@ -73,18 +93,27 @@ export async function statNumber(page: Page, label: string): Promise<number> {
   return Number(match![0]);
 }
 
-export async function api<T>(
+export async function apiAt<T>(
   request: APIRequestContext,
+  baseUrl: string,
   pathname: string,
   options: { method?: string; data?: unknown } = {},
 ): Promise<T> {
-  const response = await request.fetch(`${stack().apiUrl}${pathname}`, {
+  const response = await request.fetch(`${baseUrl}${pathname}`, {
     method: options.method ?? "GET",
     data: options.data,
     headers: { "content-type": "application/json" },
   });
   expect(response.ok(), `接口 ${pathname} 返回 HTTP ${response.status()}：${await response.text()}`).toBeTruthy();
   return (await response.json()) as T;
+}
+
+export async function api<T>(
+  request: APIRequestContext,
+  pathname: string,
+  options: { method?: string; data?: unknown } = {},
+): Promise<T> {
+  return apiAt<T>(request, stack().apiUrl, pathname, options);
 }
 
 export interface ApiErrorBody {
@@ -96,7 +125,16 @@ export async function apiError(
   pathname: string,
   options: { method?: string; data?: unknown } = {},
 ): Promise<{ status: number; body: ApiErrorBody }> {
-  const response = await request.fetch(`${stack().apiUrl}${pathname}`, {
+  return apiErrorAt(request, stack().apiUrl, pathname, options);
+}
+
+export async function apiErrorAt(
+  request: APIRequestContext,
+  baseUrl: string,
+  pathname: string,
+  options: { method?: string; data?: unknown } = {},
+): Promise<{ status: number; body: ApiErrorBody }> {
+  const response = await request.fetch(`${baseUrl}${pathname}`, {
     method: options.method ?? "GET",
     data: options.data,
     headers: { "content-type": "application/json" },

@@ -3,6 +3,9 @@ import { defineConfig, devices } from "@playwright/test";
 const API_PORT = process.env.E2E_API_PORT ?? "18321";
 const WEB_PORT = process.env.E2E_WEB_PORT ?? "18322";
 const SITE_PORT = process.env.E2E_SITE_PORT ?? "18323";
+const ALT_API_PORT = process.env.E2E_API_NO_CREDS_PORT ?? "18324";
+// 本地无外网下载 Chromium 时可指向系统 Chrome；CI 不设置，使用 Playwright 自带浏览器。
+const CHROMIUM_PATH = process.env.E2E_CHROMIUM_PATH;
 
 /**
  * E2E 配置：
@@ -32,7 +35,15 @@ export default defineConfig({
     screenshot: "only-on-failure",
     viewport: { width: 1440, height: 900 },
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        ...(CHROMIUM_PATH ? { launchOptions: { executablePath: CHROMIUM_PATH } } : {}),
+      },
+    },
+  ],
   webServer: {
     command: "node e2e/support/stack.mjs",
     url: `http://127.0.0.1:${WEB_PORT}/`,
@@ -45,6 +56,7 @@ export default defineConfig({
       E2E_API_PORT: API_PORT,
       E2E_WEB_PORT: WEB_PORT,
       E2E_SITE_PORT: SITE_PORT,
+      E2E_API_NO_CREDS_PORT: ALT_API_PORT,
     },
   },
 });
