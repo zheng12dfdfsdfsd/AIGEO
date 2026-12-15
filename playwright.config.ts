@@ -4,6 +4,7 @@ const API_PORT = process.env.E2E_API_PORT ?? "18321";
 const WEB_PORT = process.env.E2E_WEB_PORT ?? "18322";
 const SITE_PORT = process.env.E2E_SITE_PORT ?? "18323";
 const ALT_API_PORT = process.env.E2E_API_NO_CREDS_PORT ?? "18324";
+const WEBHOOK_PORT = process.env.E2E_WEBHOOK_PORT ?? "18325";
 // 本地无外网下载 Chromium 时可指向系统 Chrome；CI 不设置，使用 Playwright 自带浏览器。
 const CHROMIUM_PATH = process.env.E2E_CHROMIUM_PATH;
 
@@ -57,6 +58,7 @@ export default defineConfig({
       E2E_WEB_PORT: WEB_PORT,
       E2E_SITE_PORT: SITE_PORT,
       E2E_API_NO_CREDS_PORT: ALT_API_PORT,
+      E2E_WEBHOOK_PORT: WEBHOOK_PORT,
     },
   },
 });

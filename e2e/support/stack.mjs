@@ -23,18 +23,23 @@ const API_PORT = Number(process.env.E2E_API_PORT || 18321);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT || 18322);
 const SITE_PORT = Number(process.env.E2E_SITE_PORT || 18323);
 const ALT_API_PORT = Number(process.env.E2E_API_NO_CREDS_PORT || 18324);
+const WEBHOOK_PORT = Number(process.env.E2E_WEBHOOK_PORT || 18325);
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const ALT_API_URL = `http://127.0.0.1:${ALT_API_PORT}`;
 const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 const SITE_URL = `http://127.0.0.1:${SITE_PORT}`;
+const WEBHOOK_URL = `http://127.0.0.1:${WEBHOOK_PORT}`;
 const PUBLISH_DIR = path.join(TMP_DIR, "published");
+const ARTIFACTS_DIR = path.join(TMP_DIR, "artifacts");
 
 const PYTHON = process.env.E2E_PYTHON || path.join(ROOT, ".venv", "bin", "python");
 const python = existsSync(PYTHON) ? PYTHON : "python3";
 
 const children = [];
 const indexnowRequests = [];
+const webhookDeliveries = [];
 let siteServer = null;
+let webhookServer = null;
 let stopping = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -167,6 +172,41 @@ async function startStaticSite() {
   log(`静态样本站就绪：${SITE_URL}（目录 ${SITE_ROOT}）`);
 }
 
+async function startWebhookReceiver() {
+  webhookServer = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url || "/", WEBHOOK_URL);
+      // 假 Webhook 接收端：记录每次投递的头与原始报文，供签名与载荷断言。
+      if (url.pathname === "/hook" && request.method === "POST") {
+        const raw = await readBody(request);
+        webhookDeliveries.push({
+          headers: request.headers,
+          body: raw,
+          receivedAt: new Date().toISOString(),
+        });
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (url.pathname === "/hook-log" && request.method === "GET") {
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ items: webhookDeliveries }));
+        return;
+      }
+      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      response.end("not found");
+    } catch (error) {
+      response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+      response.end(String(error));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    webhookServer.once("error", reject);
+    webhookServer.listen(WEBHOOK_PORT, "127.0.0.1", resolve);
+  });
+  log(`告警 Webhook 接收端就绪：${WEBHOOK_URL}/hook`);
+}
+
 async function prepareSite() {
   await cp(path.join(ROOT, "e2e", "fixtures", "site"), SITE_ROOT, { recursive: true });
   const articleSource = path.join(
@@ -228,6 +268,7 @@ async function shutdown(code) {
   stopping = true;
   log(`回收运行栈（exit=${code}）`);
   if (siteServer) siteServer.close();
+  if (webhookServer) webhookServer.close();
   for (const child of children) {
     try {
       child.kill("SIGTERM");
@@ -256,6 +297,7 @@ async function main() {
   await mkdir(LOG_DIR, { recursive: true });
   await prepareSite();
   await startStaticSite();
+  await startWebhookReceiver();
 
   const backendEnv = {
     ...process.env,
@@ -279,6 +321,10 @@ async function main() {
     LOG_LEVEL: "WARNING",
     // 发布文件只允许写入临时目录，测试可直接读盘校验内容。
     PUBLISH_ALLOWED_DIR: PUBLISH_DIR,
+    // 静态产物包写入临时目录，避免污染仓库。
+    ARTIFACTS_DIR,
+    // 告警外发目标白名单：仅放行本机回环，测试可断言真实投递与签名。
+    ALERT_DELIVERY_TARGET_ALLOWLIST: "127.0.0.1,localhost",
     // 假 IndexNow：端点由静态样本站承接，凭据固定为测试值。
     INDEXNOW_API_KEY: "e2e-indexnow-key",
     INDEXNOW_ENDPOINT: `${SITE_URL}/indexnow`,
@@ -362,6 +408,7 @@ export default {
     webUrl: WEB_URL,
     siteUrl: SITE_URL,
     siteRoot: SITE_ROOT,
+    webhookUrl: WEBHOOK_URL,
     publishDir: PUBLISH_DIR,
     dbPath: path.join(TMP_DIR, "web-e2e.db"),
     logsDir: LOG_DIR,

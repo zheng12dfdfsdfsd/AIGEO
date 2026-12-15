@@ -9,6 +9,7 @@ export interface StackInfo {
   webUrl: string;
   siteUrl: string;
   siteRoot: string;
+  webhookUrl: string;
   publishDir: string;
   dbPath: string;
   logsDir: string;
